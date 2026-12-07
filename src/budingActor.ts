@@ -75,7 +75,6 @@ export class BudingActor {
   private readonly tailArt: BudingManifest['tail'];
   private rig?: BudingRig;
   private tail?: BudingTail;
-  private overDesk?: HTMLCanvasElement;
   private status: AgentStatusKind = 'idle';
   private autoType = false;
   private pulse?: { pose: Expression; end: number };
@@ -116,7 +115,6 @@ export class BudingActor {
       shaftEndY: manifest.tail.shaftEndY * scale + y,
       joints: manifest.tail.joints.map(([row, l, r]) => [row * scale + y, l * scale + x, r * scale + x]),
     };
-    this.frontThreshold = manifest.tail.frontThreshold;
     this.ready = this.setTextureScale(density);
   }
 
@@ -135,7 +133,7 @@ export class BudingActor {
       this.textures = textures;
       this.torso = textures[0];
       this.rig = new BudingRig([textures[1], textures[2]], this.reach, density);
-      this.tail = new BudingTail(textures[3], this.tailArt, density);
+      this.tail = new BudingTail(textures[3], this.tailArt, density, textures[0]);
       this.onUpdate();
       for (const [name, path] of Object.entries(manifest.extras ?? {})) {
         void readLayer(url(path)).then(image => {
@@ -161,16 +159,13 @@ export class BudingActor {
     this.extras.clear();
     this.rig?.dispose();
     this.tail?.dispose();
-    releaseCanvas(this.overDesk);
-    this.overDesk = undefined;
   }
 
   get rasterStats() {
     return {
       density: this.installedDensity,
       textures: this.textures.map(({ width, height }) => ({ width, height })),
-      offscreenPixels: (this.rig?.cachePixels ?? 0) + (this.tail?.cachePixels ?? 0) +
-        (this.overDesk ? this.overDesk.width * this.overDesk.height : 0),
+      offscreenPixels: (this.rig?.cachePixels ?? 0) + (this.tail?.cachePixels ?? 0),
     };
   }
 
@@ -183,7 +178,6 @@ export class BudingActor {
     this.tail = undefined;
   }
 
-  readonly frontThreshold: number;
   get loaded(): boolean { return this.torso !== undefined; }
 
   updateStatus(status: AgentStatusKind, autoType: boolean, _now: number): boolean {
@@ -380,8 +374,12 @@ export class BudingActor {
   }
 
   private localReach(frame: Frame): BudingTailReach | undefined {
-    if (frame.thump) return frame.thump;
-    if (frame.tailReach) return { ...frame.tailReach, target: this.worldToActor(frame, frame.tailReach.target) };
+    if (frame.tailReach) {
+      const { target, destination } = frame.tailReach;
+      return { ...frame.tailReach, target: this.worldToActor(frame, target),
+        destination: destination && this.worldToActor(frame, destination) };
+    }
+    return frame.thump;
   }
 
   collarAnchor(frame: Frame): BudingPoint | null {
@@ -391,6 +389,11 @@ export class BudingActor {
 
   tailPoints(frame: Frame): BudingPoint[] {
     return this.tail?.points(frame.sway, this.localReach(frame)).map(p => this.actorToWorld(frame, p)) ?? [];
+  }
+
+  restingTailTip(frame: Frame): BudingPoint | undefined {
+    const tip = this.tail?.points(frame.sway).at(-1);
+    return tip && this.actorToWorld(frame, tip);
   }
 
   drawDeskContact(ctx: CanvasRenderingContext2D, frame: Frame): void {
@@ -405,21 +408,10 @@ export class BudingActor {
 
   drawTailOverDesk(ctx: CanvasRenderingContext2D, frame: Frame): void {
     const reach = this.localReach(frame);
-    if (!reach || !this.tail) return;
-    if (!this.overDesk) {
-      this.overDesk = document.createElement('canvas');
-      [this.overDesk.width, this.overDesk.height] = runtimeTextureSize(width, height, this.installedDensity);
-    }
-    const brush = this.overDesk.getContext('2d')!;
-    brush.setTransform(this.overDesk.width / width, 0, 0, this.overDesk.height / height, 0, 0);
-    brush.clearRect(0, 0, width, height);
-    this.tail.draw(brush, frame.sway, reach);
-    brush.globalCompositeOperation = 'destination-out';
-    brush.drawImage(frame.image, 0, 0, width, height);
-    brush.globalCompositeOperation = 'source-over';
+    if (!frame.tailReach || !reach || !this.tail) return;
     ctx.save();
     this.transform(ctx, frame);
-    ctx.drawImage(this.overDesk, 0, 0, width, height);
+    this.tail.draw(ctx, frame.sway, reach, 'front');
     ctx.restore();
   }
 
@@ -462,7 +454,9 @@ export class BudingActor {
     } else {
       const { center, headphonesY, headWidth } = this.head;
       if (headphones > 0) paintBudingHeadphones(ctx, center.x, headphonesY, headWidth / 112, false, headphones, headset);
-      if (!tailOverDesk && (frame.limbs || frame.pose === 'angry')) this.tail?.draw(ctx, frame.sway, this.localReach(frame));
+      if (frame.limbs || frame.pose === 'angry') {
+        this.tail?.draw(ctx, frame.sway, this.localReach(frame), tailOverDesk ? 'root' : 'whole');
+      }
       this.drawTorso(ctx, frame);
       if (frame.limbs) paintBudingEyes(ctx, this.eyes, frame.image, frame.gaze, frame.blink, frame.converge,
         frame.spiral, frame.petSmile, frame.pose === 'angry');

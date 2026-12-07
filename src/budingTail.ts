@@ -5,6 +5,7 @@ import type { BudingPoint } from './budingTexture';
 
 export interface BudingTailReach {
   target: BudingPoint;
+  destination?: BudingPoint;
   amount: number;
   impact?: number;
   cue?: 'thump';
@@ -12,6 +13,7 @@ export interface BudingTailReach {
 
 type TailManifest = BudingManifest['tail'];
 type Row = TailManifest['joints'][number];
+type TailLayer = 'whole' | 'root' | 'front';
 
 const SWAY_LIMIT = 5;
 const SWAY_STEP = .5;
@@ -20,86 +22,322 @@ const ATLAS_COLUMNS = 7;
 const SWAY_PADDING_X = 9;
 const SWAY_PADDING_Y = 6;
 
+function cubic(a: BudingPoint, b: BudingPoint, c: BudingPoint, d: BudingPoint, t: number): BudingPoint {
+  const u = 1 - t;
+  return {
+    x: a.x * u ** 3 + 3 * b.x * t * u ** 2 + 3 * c.x * t ** 2 * u + d.x * t ** 3,
+    y: a.y * u ** 3 + 3 * b.y * t * u ** 2 + 3 * c.y * t ** 2 * u + d.y * t ** 3,
+  };
+}
+
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const unit = (v: number) => Math.max(0, Math.min(1, v));
+const lerp = (a: BudingPoint, b: BudingPoint, t: number): BudingPoint => ({ x: mix(a.x, b.x, t), y: mix(a.y, b.y, t) });
+const normal = (a: BudingPoint, b: BudingPoint): BudingPoint => {
+  const x = b.x - a.x, y = b.y - a.y;
+  const length = Math.hypot(x, y);
+  return length > 1e-6 ? { x: -y / length, y: x / length } : { x: 1, y: 0 };
+};
+
+function resample(points: readonly BudingPoint[], segments: number) {
+  const distances = [0];
+  for (let i = 1; i < points.length; i++) {
+    distances.push(distances[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y));
+  }
+  const length = distances.at(-1)!;
+  let next = 1;
+  const samples = Array.from({ length: segments + 1 }, (_, i) => {
+    if (i === 0 || i === segments) return points[i === 0 ? 0 : points.length - 1];
+    const distance = length * i / segments;
+    while (next < distances.length - 1 && distances[next] < distance) next++;
+    const span = distances[next] - distances[next - 1];
+    return lerp(points[next - 1], points[next], span > 0 ? (distance - distances[next - 1]) / span : 0);
+  });
+  return { samples, length };
+}
+
+function roundGuide(points: BudingPoint[], passes: number) {
+  // Round the guide before taking normals. Keep the attachment and key contact pinned.
+  for (let pass = 0; pass < passes; pass++) {
+    const last = points.length - 1;
+    points = points.map((p, i) => i === 0 || i === last ? p : lerp(p, {
+      x: (points[i - 1].x + points[i + 1].x) * .5,
+      y: (points[i - 1].y + points[i + 1].y) * .5,
+    }, .68));
+  }
+  return points;
+}
+
+function crossingSections(edges: readonly BudingPoint[][]): Set<number> {
+  const last = edges.length - 1;
+  const section = (i: number) => i <= last ? i : 2 * last + 1 - i;
+  const point = (i: number) => edges[section(i)][i <= last ? 0 : 1];
+  const side = (a: BudingPoint, b: BudingPoint, c: BudingPoint) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  const crossings = new Set<number>();
+  const count = edges.length * 2;
+  for (let i = 0; i < count - 2; i++) {
+    const a = point(i), b = point(i + 1);
+    const left = Math.min(a.x, b.x), right = Math.max(a.x, b.x);
+    const top = Math.min(a.y, b.y), bottom = Math.max(a.y, b.y);
+    for (let j = i + 2; j < count - (i === 0 ? 1 : 0); j++) {
+      const k = (j + 1) % count;
+      const c = point(j), d = point(k);
+      if (Math.max(c.x, d.x) <= left || Math.min(c.x, d.x) >= right ||
+        Math.max(c.y, d.y) <= top || Math.min(c.y, d.y) >= bottom) continue;
+      if (side(a, b, c) * side(a, b, d) >= -1e-6 || side(c, d, a) * side(c, d, b) >= -1e-6) continue;
+      for (const index of [i, i + 1, j, k]) crossings.add(section(index));
+    }
+  }
+  return crossings;
+}
+
+type TailMesh = { points: BudingPoint[]; faces: MeshFace[]; seam: number };
+
+function torsoSide(torso: HTMLCanvasElement | undefined, hipY: number, side: 1 | -1) {
+  const brush = torso?.getContext('2d');
+  if (!brush || !torso?.width || !torso.height) return;
+  const sx = torso.width / ACTOR_SPACE.width, sy = torso.height / ACTOR_SPACE.height;
+  const top = Math.max(0, Math.floor((hipY - 66) * sy));
+  const bottom = Math.min(torso.height, Math.ceil((hipY + 74) * sy));
+  if (bottom <= top) return;
+  const { data } = brush.getImageData(0, top, torso.width, bottom - top);
+  const edge = new Float32Array(bottom - top).fill(NaN);
+  for (let y = 0; y < edge.length; y++) {
+    const start = side === 1 ? torso.width - 1 : 0;
+    for (let x = start; x >= 0 && x < torso.width; x -= side) {
+      if (data[(y * torso.width + x) * 4 + 3] < 72) continue;
+      edge[y] = x / sx;
+      break;
+    }
+  }
+  return (p: BudingPoint) => edge[Math.round(p.y * sy) - top];
+}
+
 export class BudingTail {
-  private readonly rows: Row[];
+  private readonly root: BudingPoint;
+  private readonly side: 1 | -1;
+  private readonly rootInset: number;
+  private readonly rootRadius: number;
   private readonly rest: BudingPoint[];
-  private readonly tip: number;
-  private readonly bentRows: Row[];
+  private readonly texture: Row[];
+  private readonly capDepth: number;
+  private readonly hipEdge?: (p: BudingPoint) => number | undefined;
   private readonly swayBounds: { x: number; y: number; width: number; height: number };
   private swayAtlas?: CanvasRenderingContext2D;
   private readonly paintedPhases = new Uint8Array(SWAY_PHASES);
+  private lastMesh?: { key: string; mesh: TailMesh };
 
-  constructor(private readonly image: HTMLCanvasElement, private readonly art: TailManifest, private readonly density: number) {
-    this.rows = art.joints.flatMap((row, index) => {
-      const next = art.joints[index + 1];
-      return next ? [row, [(row[0] + next[0]) / 2, (row[1] + next[1]) / 2, (row[2] + next[2]) / 2]] : [row];
+  constructor(private readonly image: HTMLCanvasElement, private readonly art: TailManifest, private readonly density: number,
+    torso?: HTMLCanvasElement) {
+    const rows = art.joints;
+    const tipY = rows[0][0];
+    const baseY = rows.at(-1)![0];
+    const sampleRow = (y: number): Row => {
+      const next = Math.max(1, rows.findIndex(row => row[0] >= y));
+      const [a, b] = [rows[next - 1], rows[next]];
+      const t = unit((y - a[0]) / (b[0] - a[0]));
+      return [y, mix(a[1], b[1], t), mix(a[2], b[2], t)];
+    };
+    this.capDepth = Math.min(8, rows[1][0] - tipY);
+    const contactY = tipY + this.capDepth;
+    const shaft = sampleRow(art.shaftEndY);
+    this.rootRadius = (shaft[2] - shaft[1]) * .5;
+    this.side = art.root.x >= ACTOR_SPACE.centerX ? 1 : -1;
+    this.rootInset = Math.min(35, Math.max(12, this.rootRadius * 1.4 + 5));
+    this.hipEdge = torsoSide(torso, art.root.y, this.side);
+    const edge = this.hipEdge?.(art.root);
+    const anchor = edge !== undefined && Number.isFinite(edge) && (art.root.x - edge) * this.side > 5 ? edge : art.root.x;
+    this.root = { x: anchor - this.side * this.rootInset, y: art.root.y - Math.min(5, this.rootRadius * .3) };
+    const guide = [this.root];
+    const shoulder = Math.max(14, this.rootInset * 1.05);
+    for (const [y, lo, hi] of [sampleRow(contactY), ...rows.filter(row => row[0] > contactY && row[0] < this.root.y)].reverse()) {
+      guide.push({ x: (lo + hi) * .5 - this.side * this.rootInset * unit(1 - (this.root.y - y) / shoulder) ** 2, y });
+    }
+    const sections = Math.max(30, Math.min(64, Math.ceil((baseY - tipY + this.rootInset) / 3.8)));
+    this.rest = resample(guide, sections).samples;
+    const blendStart = Math.min(art.shaftEndY - .001, Math.max(contactY, art.shaftEndY - 24));
+    this.texture = this.rest.map((_, i) => {
+      const y = mix(baseY, contactY, i / sections);
+      // Stretch full-width shaft material into the hip. The last source rows
+      // were cut against the seated torso and can be only one pixel wide.
+      const sourceY = y > blendStart
+        ? mix(blendStart, art.shaftEndY, unit((y - blendStart) / (baseY - blendStart))) : y;
+      return sampleRow(sourceY);
     });
-    this.rest = this.rows.map(([y, left, right]) => ({ x: (left + right) / 2, y }));
-    this.tip = 2;
-    const [baseY] = this.rows[this.rows.length - 1];
-    const x = Math.floor(Math.min(...this.rows.map(row => row[1]))) - SWAY_PADDING_X;
-    const y = Math.floor(this.rows[0][0]) - SWAY_PADDING_Y;
+    this.texture.push(sampleRow(tipY + this.capDepth * .5), rows[0]);
+    const x = Math.floor(Math.min(this.root.x - this.rootRadius, ...rows.map(row => row[1]))) - SWAY_PADDING_X;
+    const y = Math.floor(Math.min(tipY, this.root.y - this.rootRadius)) - SWAY_PADDING_Y;
     this.swayBounds = {
       x, y,
-      width: Math.ceil(Math.max(...this.rows.map(row => row[2]))) + SWAY_PADDING_X - x,
-      height: Math.ceil(baseY) + SWAY_PADDING_Y - y,
+      width: Math.ceil(Math.max(this.root.x + this.rootRadius, ...rows.map(row => row[2]))) + SWAY_PADDING_X - x,
+      height: Math.ceil(Math.max(baseY, this.root.y + this.rootRadius)) + SWAY_PADDING_Y - y,
     };
-    const shaftY = Math.min(art.shaftEndY - .1, this.rows[Math.floor(this.rows.length / 2)][0]);
-    this.bentRows = this.rows.map((row) => {
-      if (row[0] <= shaftY) return row;
-      // The part cut along the hip is visible only when seated. Use the
-      // adjoining full-width fur for the portion that swings into view.
-      const y = shaftY + (row[0] - shaftY) / (baseY - shaftY) * (art.shaftEndY - shaftY);
-      const next = Math.max(1, this.rows.findIndex(([sampleY]) => sampleY >= y));
-      const [a, b] = [this.rows[next - 1], this.rows[next]];
-      const t = (y - a[0]) / (b[0] - a[0]);
-      return [y, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-    });
   }
 
-  private centers(sway: number, reach?: BudingTailReach): BudingPoint[] {
-    const root = this.art.root;
-    const tip = this.rest[this.tip];
-    const amount = Math.min(1, reach?.amount ?? 0);
-    const target = reach?.target;
-    const reachX = (target?.x ?? root.x) - root.x;
-    const base = root;
-    // Leave the hip with a steep, gentle tangent; the middle of the tail can cross the body.
-    const elbow = { x: root.x + 42 + Math.max(-14, Math.min(17, reachX * .10)),
-      y: root.y - (reach?.cue === 'thump' ? 54 : 48) };
-    const approach = Math.max(-27, Math.min(57, (root.x + 42 - (target?.x ?? root.x)) * .47));
-    const beforeTip = { x: (target?.x ?? root.x) + approach,
-      y: (target?.y ?? root.y) - Math.max(9, Math.min(23, Math.abs(approach) * .34)) };
-    return this.rest.map((point, i) => {
-      const t = Math.max(0, (root.y - point.y) / Math.max(1, root.y - tip.y));
-      const flex = t ** 1.65 * sway * (1 - amount);
-      if (!target || amount === 0) return { x: point.x + flex, y: point.y + flex * .08 };
+  private centerline(sway: number, reach?: BudingTailReach) {
+    const root = this.root;
+    const side = this.side;
+    const hip = this.art.root;
+    const amount = unit(reach?.amount ?? 0);
+    const segments = this.rest.length - 1;
+    const flex = (u: number) => u ** 1.65 * sway * (1 - amount);
+    if (!reach || !amount) return this.rest.map((p, i) => ({ x: p.x + flex(i / segments), y: p.y + flex(i / segments) * .08 }));
 
-      if (point.y >= root.y) return point;
-      const extension = Math.min(t, 1);
-      const u = 1 - extension;
-      const bendX = base.x * u ** 3 + 3 * elbow.x * extension * u ** 2
-        + 3 * beforeTip.x * extension ** 2 * u + target.x * extension ** 3;
-      const bendY = base.y * u ** 3 + 3 * elbow.y * extension * u ** 2
-        + 3 * beforeTip.y * extension ** 2 * u + target.y * extension ** 3;
-      const capLength = i < this.tip ? (t - 1) * (root.y - tip.y) * .75 : 0;
-      const capNorm = Math.max(1, Math.hypot(target.x - beforeTip.x, target.y - beforeTip.y));
-      const swingOut = Math.sin(Math.PI * amount) * extension ** 2 * 22;
-      return {
-        x: point.x + (bendX + capLength * (target.x - beforeTip.x) / capNorm - point.x) * amount + flex + swingOut,
-        y: point.y + (bendY + capLength * (target.y - beforeTip.y) / capNorm - point.y) * amount + flex * .08,
-      };
+    const target = reach.target;
+    const goal = reach.destination ?? target;
+    const across = reach.cue === 'thump' ? 0 : unit(((hip.x - goal.x) * side - 9) / 42);
+    const cross = across * across * (3 - 2 * across);
+    const bend = Math.max(19, Math.min(34, this.rootRadius * 1.65));
+    const belowBelly = ACTOR_SPACE.footY + 17;
+    const contact = {
+      x: mix(goal.x, target.x, amount),
+      y: target.y + Math.max(0, belowBelly - target.y) * (1 - unit((amount - .91) / .09)),
+    };
+    const deckY = Math.max(belowBelly + 7, contact.y + 1, hip.y + 28);
+    const circle = { x: hip.x + side * 22, y: deckY - bend };
+    const arcStart = { x: circle.x, y: circle.y - bend };
+    const arcEnd = { x: circle.x, y: circle.y + bend };
+    const approachSpan = Math.max(26, Math.abs(arcEnd.x - contact.x) * .40);
+    const lead = { x: hip.x + side * 11, y: root.y - 6 };
+    const nearApproach = { x: target.x + side * Math.max(-16, Math.min(20, (hip.x + side * 20 - target.x) * side * .27)), y: target.y - 33 };
+    const steps = segments * 2;
+    const nearGuide = Array.from({ length: steps + 1 }, (_, i) => cubic(root,
+      { x: hip.x + side * 39, y: root.y - (reach.cue === 'thump' ? 42 : 23) }, nearApproach, target, i / steps));
+    const loopGuide = cross > 0 ? resample(Array.from({ length: steps + 1 }, (_, i) => {
+      const u = i / steps;
+      if (u < .20) return cubic(root, lead, { x: arcStart.x - side * 14, y: arcStart.y }, arcStart, u / .20);
+      if (u < .58) {
+        const angle = Math.PI * ((u - .20) / .38 - .5);
+        return { x: circle.x + side * bend * Math.cos(angle), y: circle.y + bend * Math.sin(angle) };
+      }
+      return cubic(arcEnd, { x: arcEnd.x - side * approachSpan, y: arcEnd.y },
+        { x: contact.x + side * approachSpan * .65, y: contact.y - 5 }, contact, (u - .58) / .42);
+    }), segments).samples : this.rest;
+    const near = resample(nearGuide, segments).samples;
+    const roll = amount * amount * (2 - amount);
+    const mid = Math.sin(Math.PI * amount);
+    const pose = (to: BudingPoint) => {
+      const x = (to.x - root.x) * side, y = to.y - root.y;
+      const radians = Math.atan2(y, x);
+      return { angle: radians < -Math.PI * .72 ? radians + Math.PI * 2 : radians, length: Math.hypot(x, y) };
+    };
+    const guide = this.rest.map((p, i) => {
+      const u = i / segments;
+      if (i === 0) return root;
+      // Blend the two routes before rolling the pose around the hip. Straight
+      // position blends collapse the strip when adjacent keys use different bends.
+      const atRest = pose(p);
+      const nearPose = pose(near[i]);
+      const crossPose = cross > 0 ? pose(loopGuide[i]) : nearPose;
+      const angle = mix(atRest.angle, mix(nearPose.angle, crossPose.angle, cross), mix(amount, roll, cross));
+      const distance = mix(atRest.length, mix(nearPose.length, crossPose.length, cross), amount) * (1 - .30 * mid * u * cross);
+      const x = root.x + side * Math.cos(angle) * distance;
+      const y = root.y + Math.sin(angle) * distance;
+      const excess = Math.max(0, y - Math.max(belowBelly + 31, target.y));
+      const swayX = flex(u);
+      return { x: x + swayX, y: y - excess * mid * .55 * cross + swayX * .08 };
     });
+    // Use the actual seated tip for the zero pose and exact cap center for full contact.
+    if (amount === 1) guide[segments] = target;
+    return guide;
+  }
+
+  private mesh(sway: number, reach?: BudingTailReach): TailMesh {
+    const key = [sway, reach?.amount, reach?.target.x, reach?.target.y, reach?.destination?.x, reach?.destination?.y, reach?.cue].join();
+    if (this.lastMesh?.key === key) return this.lastMesh.mesh;
+    const count = this.rest.length - 1;
+    const raw = resample(this.centerline(sway, reach), count);
+    const roughStep = raw.length / count;
+    const bendPasses = Math.min(24, Math.max(6, (this.rootRadius / Math.max(1, roughStep)) ** 2));
+    const passes = Math.round(mix(2, bendPasses, unit((reach?.amount ?? 0) * 6)));
+    const { samples: points, length } = resample(roundGuide(raw.samples, passes), count);
+    const step = length / count;
+    const end = points[count];
+    const endNormal = normal(points[count - 1], end);
+    for (const fraction of [.5, 1]) points.push({ x: end.x + endNormal.y * this.capDepth * fraction,
+      y: end.y - endNormal.x * this.capDepth * fraction });
+    const segmentNormals = points.slice(1).map((p, i) => normal(points[i], p));
+    const directions = points.map((_, i) => {
+      const prev = segmentNormals[Math.max(0, i - 1)];
+      const next = segmentNormals[Math.min(segmentNormals.length - 1, i)];
+      const x = prev.x + next.x, y = prev.y + next.y;
+      const norm = Math.hypot(x, y);
+      return norm > 1e-6 ? { x: x / norm, y: y / norm } : next;
+    });
+    const radii = this.texture.map(([, left, right]) => (right - left) * .5);
+    // Bound the offset by the local bend radius. This keeps the inner edge
+    // moving forward through each cross-section, even on thick DIY rigs.
+    for (let i = 1; i <= count; i++) {
+      const a = directions[i - 1], b = directions[i];
+      const turn = Math.hypot(a.x - b.x, a.y - b.y);
+      if (turn < 1e-5) continue;
+      const limit = step * .78 / turn;
+      radii[i - 1] = Math.min(radii[i - 1], limit);
+      radii[i] = Math.min(radii[i], limit);
+      // The two triangle windings have opposite radius bounds. Use the
+      // actual chord as well as the arc step at a tight turn.
+      const dx = points[i].x - points[i - 1].x, dy = points[i].y - points[i - 1].y;
+      const wedge = a.x * b.y - a.y * b.x;
+      if (wedge > 1e-5) radii[i - 1] = Math.min(radii[i - 1], Math.max(0, b.y * dx - b.x * dy) * .84 / wedge);
+      if (wedge < -1e-5) radii[i] = Math.min(radii[i], Math.max(0, a.y * dx - a.x * dy) * .84 / -wedge);
+    }
+    const sx = this.image.width / ACTOR_SPACE.width, sy = this.image.height / ACTOR_SPACE.height;
+    const tex = this.texture.map(([y, l, r]) => [{ x: l * sx, y: y * sy }, { x: r * sx, y: y * sy }]);
+    const outline = () => points.map((p, i) => {
+      const { x, y } = directions[i];
+      const r = radii[i];
+      return [{ x: p.x - x * r, y: p.y - y * r }, { x: p.x + x * r, y: p.y + y * r }];
+    });
+    const featherWidths = () => {
+      for (let i = 1; i < radii.length; i++) radii[i] = Math.min(radii[i], radii[i - 1] + step * .55);
+      for (let i = radii.length - 2; i >= 0; i--) radii[i] = Math.min(radii[i], radii[i + 1] + step * .55);
+    };
+    featherWidths();
+    let edges = outline();
+    // Adjacent winding alone misses contacts between separated parts of a turn.
+    // Correct the intersecting strip sections locally, leaving the hip full.
+    for (let pass = 0; pass < 5; pass++) {
+      const crossings = crossingSections(edges);
+      if (!crossings.size) break;
+      for (const i of crossings) {
+        if (i > 1) radii[i] *= .78;
+      }
+      featherWidths();
+      edges = outline();
+    }
+    const faces: MeshFace[] = [];
+    for (let i = 0; i < tex.length - 1; i++) {
+      const [a, b] = edges[i], [c, d] = edges[i + 1];
+      const [sa, sb] = tex[i], [sc, sd] = tex[i + 1];
+      faces.push({ source: [sa, sb, sc], target: [a, b, c] }, { source: [sb, sd, sc], target: [b, d, c] });
+    }
+    const spacing = Math.max(.01, step);
+    let seam = Math.max(2, Math.min(count - 1, Math.round((this.rootInset + this.rootRadius * .26) / spacing)));
+    if (this.hipEdge && reach) {
+      const lastHipStrip = Math.min(count - 1, Math.round((this.rootInset + this.rootRadius + 22) / spacing));
+      // Only check the short attachment around the hip. The later sweep may
+      // intentionally cross in front of the torso and must remain visible.
+      for (; seam < lastHipStrip; seam++) {
+        const clear = edges[seam].every(p => {
+          const edge = this.hipEdge!(p);
+          return edge === undefined || !Number.isFinite(edge) || (p.x - edge) * this.side > 1;
+        });
+        if (clear) break;
+      }
+    }
+    const mesh = { points: points.slice(0, count + 1), faces, seam };
+    this.lastMesh = { key, mesh };
+    return mesh;
   }
 
   public points(sway: number, reach?: BudingTailReach): BudingPoint[] {
-    return this.centers(sway, reach).slice(this.tip).reverse();
+    return this.mesh(sway, reach).points;
   }
 
-  public draw(ctx: CanvasRenderingContext2D, sway: number, reach?: BudingTailReach): void {
+  public draw(ctx: CanvasRenderingContext2D, sway: number, reach?: BudingTailReach, layer: TailLayer = 'whole'): void {
     if (!this.image.width) return;
-    if (!reach && Math.abs(sway) <= SWAY_LIMIT && ctx.globalAlpha === 1 && this.drawCachedSway(ctx, sway)) return;
-    this.drawMesh(ctx, sway, reach);
+    if (layer === 'whole' && !reach && Math.abs(sway) <= SWAY_LIMIT && ctx.globalAlpha === 1 && this.drawCachedSway(ctx, sway)) return;
+    this.drawMesh(ctx, sway, reach, layer);
   }
 
   get cachePixels(): number {
@@ -144,32 +382,11 @@ export class BudingTail {
     return true;
   }
 
-  private drawMesh(ctx: CanvasRenderingContext2D, sway: number, reach?: BudingTailReach): void {
-    const points = this.centers(sway, reach);
-    const pose = Math.min(1, (reach?.amount ?? 0) * 1.35);
-    const texture = this.rows.map((row, i) => row.map((value, j) => value + (this.bentRows[i][j] - value) * pose));
-    const sx = this.image.width / ACTOR_SPACE.width, sy = this.image.height / ACTOR_SPACE.height;
-    const tex = texture.map(([y, left, right]) => [{ x: left * sx, y: y * sy }, { x: right * sx, y: y * sy }]);
-    const edges = this.rows.map(([, left, right], i) => {
-      const previous = Math.max(0, i - 1);
-      const next = Math.min(points.length - 1, i + 1);
-      const a = points[previous], b = points[next];
-      const c = this.rest[previous], d = this.rest[next];
-      const angle = Math.atan2(b.y - a.y, b.x - a.x) - Math.atan2(d.y - c.y, d.x - c.x);
-      const center = points[i];
-      const radius = (right - left) / 2;
-      return [-radius, radius].map(offset => ({
-        x: center.x + offset * Math.cos(angle),
-        y: center.y + offset * Math.sin(angle),
-      }));
-    });
-    const faces: MeshFace[] = [];
-    for (let i = 0; i < tex.length - 1; i++) {
-      const [ul, ur] = edges[i], [ll, lr] = edges[i + 1];
-      const [sl, sr] = tex[i], [bl, br] = tex[i + 1];
-      faces.push({ source: [sl, sr, bl], target: [ul, ur, ll] },
-        { source: [sr, br, bl], target: [ur, lr, ll] });
-    }
-    BudingRigRenderer.draw(ctx, this.image, faces);
+  private drawMesh(ctx: CanvasRenderingContext2D, sway: number, reach?: BudingTailReach, layer: TailLayer = 'whole'): void {
+    const { faces, seam } = this.mesh(sway, reach);
+    // Share one strip at the hip to cover the independently antialiased edges.
+    const selection = layer === 'root' ? faces.slice(0, (seam + 1) * 2)
+      : layer === 'front' ? faces.slice(seam * 2) : faces;
+    BudingRigRenderer.draw(ctx, this.image, selection);
   }
 }

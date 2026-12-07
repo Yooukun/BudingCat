@@ -39,6 +39,35 @@ test('external declarative desk manifests resolve through compatible built-in re
   deskSkinRegistry.setExternal([]);
 });
 
+test('the raised gamepad keeps both stick targets and the tail shoulder target on the shared controller anchor', async () => {
+  const { BudingCatEngine } = await server.ssrLoadModule('/src/catEngine.ts');
+  const { xbe, dualSense } = await server.ssrLoadModule('/src/budingAccessories.ts');
+  const { GAMEPAD_BTN } = await server.ssrLoadModule('/src/gamepadTypes.ts');
+  const classic = { left: { x: -37, y: -5 }, right: { x: 19, y: 13 } };
+  const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8);
+  for (const kbCenterY of [353, 355, 356]) {
+    for (const [gamepad, controls] of [['xbe', xbe], ['dualsense-edge', dualSense], ['classic', classic]]) {
+      const engine = Object.assign(Object.create(BudingCatEngine.prototype), {
+        catCenterX: 196, kbCenterY, deskHopY: 4, gpBounce: 0.35,
+        deskSkins: { gamepad }, gpTarget: { buttons: GAMEPAD_BTN.LB },
+        gpSmLx: 0.62, gpSmLy: -0.2, gpSmRx: -0.45, gpSmRy: 0.28,
+        gpSmLt: 0, gpSmRt: 0,
+      });
+      const anchor = engine.getGamepad2DAnchor();
+      close(anchor.cy, kbCenterY + 3 - 16 + 4 * 0.45 + 0.35 * 0.048 * 4.5);
+      const { left, right, tail, tailKey } = engine.computeGamepad2DLimbs();
+      close(right.x, anchor.cx - (controls.left.x + engine.gpSmLx * 6.8) * anchor.scaleX);
+      close(right.y, anchor.cy - (controls.left.y - engine.gpSmLy * 6.8) * anchor.scaleY);
+      close(left.x, anchor.cx - (controls.right.x + engine.gpSmRx * 6.8) * anchor.scaleX);
+      close(left.y, anchor.cy - (controls.right.y - engine.gpSmRy * 6.8) * anchor.scaleY);
+      assert.equal(tailKey, 'LB');
+      close(tail.x, anchor.cx + 38 * anchor.scaleX);
+      close(tail.y, anchor.cy + 34.5 * anchor.scaleY);
+      assert.ok(tail.y > Math.max(left.y, right.y), 'the tail lands in front of the paws on the shoulder button');
+    }
+  }
+});
+
 test('treat settings render a starter inventory, a 500-character reward, remainder and consumed inventory', () => {
   assert.equal(TREAT_GOAL, 500);
   assert.equal(treatMenuState({}).inventory.chicken, 1);

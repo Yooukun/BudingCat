@@ -71,7 +71,7 @@ test('patch inpainting replaces marked texture using neighboring intact pixels',
   assert.equal(image.data[(24 * 55 + 25) * 4], 255);
 });
 
-test('guided decomposition produces four nonempty v2 layers and a valid normalized manifest', () => {
+test('guided decomposition produces four nonempty v2 layers and a valid normalized manifest', async (t) => {
   const image = raster(420, 440);
   for (let y = 75; y <= 308; y++) {
     const half = y < 161 ? 53 : Math.min(64, 43 + (y - 160) * .24);
@@ -98,6 +98,27 @@ test('guided decomposition produces four nonempty v2 layers and a valid normaliz
   const stylized = splitLayers(image, manifest, missingMasks, { paws: true, tail: true });
   assert.ok(alphaBounds(stylized.layers.leftArm) && alphaBounds(stylized.layers.rightArm) && alphaBounds(stylized.layers.tail));
   assert.deepEqual(stylized.layers.torso.data, image.data);
+
+  const { BudingTail } = await server.ssrLoadModule('/src/budingTail.ts');
+  const { BudingRigRenderer } = await server.ssrLoadModule('/src/budingRigRenderer.ts');
+  const { actorSpace } = await server.ssrLoadModule('/src/budingSkinSource.ts');
+  const drawn = t.mock.method(BudingRigRenderer, 'draw', () => {});
+  for (const skin of [compiled, stylized.manifest]) {
+    const { position, scale, x, y } = actorSpace(skin);
+    const tail = new BudingTail({ width: 420, height: 440 }, {
+      ...skin.tail, root: position(skin.tail.root), shaftEndY: skin.tail.shaftEndY * scale + y,
+      joints: skin.tail.joints.map(([row, l, r]) => [row * scale + y, l * scale + x, r * scale + x]),
+    }, 1);
+    const target = { x: 100, y: 350 };
+    const reach = { amount: 1, target };
+    tail.draw({}, 0, reach, 'root');
+    tail.draw({}, 0, reach, 'front');
+    const [root, front] = drawn.mock.calls.slice(-2).map(call => call.arguments[2]);
+    assert.ok(root.length > 0 && front.length > root.length);
+    assert.deepEqual(root.slice(-2), front.slice(0, 2));
+    assert.deepEqual(tail.points(0, reach).at(-1), target);
+    assert.ok(front.flatMap(face => face.target).every(p => Number.isFinite(p.x) && Number.isFinite(p.y)));
+  }
 });
 
 test('standard ZIP frontend roundtrip shares the v2 parser and rejects corrupt or unexpected entries', async () => {

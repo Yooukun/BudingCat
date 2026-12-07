@@ -31,7 +31,7 @@ import {
   Trackpad,
   type PadPoint,
 } from './trackpad';
-import { catAudio, sampleTailYowlMouth } from './audio';
+import { catAudio, sampleTailYowlMouth, TAIL_YOWL_DURATION_SEC } from './audio';
 import { t } from './i18n';
 import type { AgentStatusKind } from './agentCompanion';
 import type { BudingMotion } from './budingMotion';
@@ -1003,12 +1003,23 @@ export class BudingCatEngine {
     }
   }
 
+  private primeTailTip(now: number): void {
+    if (this.catTail.active || this.catTail.reach >= 0.08) return;
+    const actor = this.buding;
+    const motion = actor && this.budingMotion(now);
+    const frame = motion && actor.sample(now, motion.seat!, this.asleep, this.privacyMode, false, false, motion);
+    const tip = frame ? actor.restingTailTip(frame) : this.liveTailCurvePts.at(-1);
+    if (tip) {
+      this.catTail.tipX = tip.x;
+      this.catTail.tipY = tip.y;
+    }
+  }
+
   private getTailTargetPoint(spec: KeySpec): Vec2 {
     if (spec.id === 'space') {
       const isCatFacing = this.keyboardOrientation === 'cat';
-      const spaceU = isCatFacing
-        ? spec.uStart + spec.uWidth * 0.24
-        : spec.uStart + spec.uWidth * 0.76;
+      // The cat-facing projection mirrors the key. Aim inside its on-screen left edge.
+      const spaceU = spec.uStart + spec.uWidth * (isCatFacing ? 0.86 : 0.76);
       const rY = spec.rowY ?? spec.row;
       return this.clampToKeyboardSurface(this.projectKeyboardPoint(spaceU, rY + 0.50));
     }
@@ -2218,6 +2229,7 @@ export class BudingCatEngine {
   private tailLastPokePts: Vec2[] = [];
   private tailLastPokeAt = -10000;
   private tailYowlStartAt = -10000;
+  private lastAngryYowlAt = -Infinity;
   private tailYowlAmount = 0;
   private tailYowlWidth = 1;
   private liveTailCurvePts: Vec2[] = [];
@@ -2944,12 +2956,27 @@ export class BudingCatEngine {
     this.earPerkSpring.kick(2.2);
   }
 
+  private playAngryYowl(now: number): void {
+    if (now - this.lastAngryYowlAt < TAIL_YOWL_DURATION_SEC * 1000) return;
+    this.lastAngryYowlAt = this.tailYowlStartAt = now;
+    catAudio.playTailFlick(true, () => {
+      if (this.lastAngryYowlAt !== now || this.tailYowlStartAt !== now) return;
+      const startedAt = performance.now();
+      this.lastAngryYowlAt = this.tailYowlStartAt = startedAt;
+      this.wakeAction(startedAt);
+    });
+  }
+
   /** Interactive demo trigger: immediately shows airplane ears + 3-beat grumpy tail desk-thump! */
   public triggerCrossDemo(explicit = true): void {
     if (this.privacyMode) return;
     const now = performance.now();
-    if (explicit) this.beginExpression('angry', now, 3450);
-    else if (this.activeExpression(now)) return;
+    if (explicit) {
+      const yowlStart = this.tailYowlStartAt;
+      this.beginExpression('angry', now, 3450);
+      this.tailYowlStartAt = yowlStart;
+      this.playAngryYowl(now);
+    } else if (this.activeExpression(now)) return;
     this.buding?.react('error', now, 2100);
     this.wakeCat(now, 'gentle');
     this.wakeAt = -10000;
@@ -3249,12 +3276,7 @@ export class BudingCatEngine {
     });
     if (this.tailPokeTimes.length >= 3) {
       this.tailPokeTimes = [];
-      this.tailYowlStartAt = now;
-      catAudio.playTailFlick(true, () => {
-        const ts = performance.now();
-        this.tailYowlStartAt = ts;
-        this.wakeAction(ts);
-      });
+      this.playAngryYowl(now);
       this.triggerCrossDemo(false);
     } else {
       catAudio.playTailFlick(false);
@@ -3401,11 +3423,7 @@ export class BudingCatEngine {
     const useTail = this.shouldUseTailForKey(spec, rawKeyPt, activelyMousing, prevAnyKeyAt, now);
     if (useTail) {
       const clampedTailPt = this.getTailTargetPoint(spec);
-      if (!this.catTail.active && this.catTail.reach < 0.08) {
-        const hipRight = this.spinePoint(0.84, 0);
-        this.catTail.tipX = hipRight.x + 126;
-        this.catTail.tipY = hipRight.y - 37;
-      }
+      this.primeTailTip(now);
       this.catTail.active = true;
       this.catTail.heldVks.add(vk);
       this.catTailHeldAt.set(vk, now);
@@ -4609,11 +4627,7 @@ export class BudingCatEngine {
     if (this.gamepadActive && !this.privacyMode && !this.asleep && this.peekAmount < 0.22) {
       const limbs = this.computeGamepad2DLimbs();
       if (limbs.tail) {
-        if (!this.catTail.active && this.catTail.reach < 0.08) {
-          const hipRight = this.spinePoint(0.84, 0);
-          this.catTail.tipX = hipRight.x + 126;
-          this.catTail.tipY = hipRight.y - 37;
-        }
+        this.primeTailTip(now);
         const switched = !this.gpTailWasActive || limbs.tailKey !== this.gpTailLastTargetKey;
         this.catTail.active = true;
         this.catTail.targetX = limbs.tail.x;
@@ -5274,7 +5288,7 @@ export class BudingCatEngine {
 
     if (actor && motion) {
       const peek = Math.max(0, Math.min(1, this.peekAmount));
-      const tailOverDesk = (frame?.tailReach?.amount ?? 0) >= actor.frontThreshold && peek < 0.01;
+      const tailOverDesk = !!frame?.tailReach && peek < 0.01;
       this.liveTailCurvePts = frame ? actor.tailPoints(frame) : [];
       const collar = frame && peek < 0.01 && !this.privacyMode && this.nameTag2d.isCollarActive()
         ? actor.collarAnchor(frame) : null;
@@ -5319,8 +5333,8 @@ export class BudingCatEngine {
           actor.drawDeskContact(ctx,frame);
           ctx.restore();
         }
-        if (tailOverDesk) actor.drawTailOverDesk(ctx, frame);
         actor.draw(ctx, frame, true);
+        if (tailOverDesk) actor.drawTailOverDesk(ctx, frame);
       }
       if (swapFrame) this.drawHandover(ctx, swapFrame, motion);
       if (!this.gamepadActive && this.tabletActive && peek < 0.35) this.drawTabletStylus(ctx, peek);
@@ -5459,8 +5473,9 @@ export class BudingCatEngine {
         y: this.mouseBaseY + this.mouseOffsetY - 5,
       };
     }
-    const tailReach = this.catTail.reach > .002 ? {
+    const tailReach = this.catTail.active || this.catTail.reach > .002 ? {
       target: { x: this.catTail.tipX, y: this.catTail.tipY - this.catTail.hover },
+      destination: { x: this.catTail.targetX, y: this.catTail.targetY },
       amount: this.catTail.reach,
       impact: this.catTail.impactSquash,
     } : undefined;
@@ -6947,7 +6962,8 @@ export class BudingCatEngine {
     const sq = this.gpBounce * 0.048;
     return {
       cx: this.catCenterX,
-      cy: this.kbCenterY + 3 + this.deskHopY * 0.45 + sq * 4.5,
+      // Tuck the controller toward the seated cat. Button and limb targets use this same anchor.
+      cy: this.kbCenterY - 13 + this.deskHopY * 0.45 + sq * 4.5,
       scaleX: baseScale * (1 + sq * 0.32),
       scaleY: baseScale * .69 * (1 - sq * 0.65),
     };

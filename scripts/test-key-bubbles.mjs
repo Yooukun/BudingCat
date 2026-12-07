@@ -72,6 +72,7 @@ test('2D paw input preserves the alias label and clears a shared cap on the fina
     recentKeyTimes: [],
     leftPaw: { side: 'left', mode: 'idle' },
     rightPaw: { side: 'right', mode: 'idle' },
+    liveTailCurvePts: [],
     catTail: { active: false, reach: 0, heldVks: new Set(), patAt: -Infinity },
     catTailHeldAt: new Map(),
     squashSpring: { kick: noop },
@@ -141,4 +142,99 @@ test('actor head and nose follow the manifest seat and desk tilt', async () => {
   for (const side of [-1, 1]) {
     assert.ok(Math.hypot((x + side * 38 - narrow.x) / narrow.rx, (75 - narrow.y) / narrow.ry) < 1);
   }
+});
+
+test('each painted tail keeps the hip strip joined to the foreground sweep through the entire reach', async (t) => {
+  const { BudingTail } = await vite.ssrLoadModule('/src/budingTail.ts');
+  const { BudingRigRenderer } = await vite.ssrLoadModule('/src/budingRigRenderer.ts');
+  const { builtinSkin } = await vite.ssrLoadModule('/src/budingSkinSource.ts');
+  const render = t.mock.method(BudingRigRenderer, 'draw', () => {});
+  const leftEnter = { x: 100, y: 347 };
+  const rightEnter = { x: 322, y: 347 };
+  const space = { x: 203, y: 321 };
+  const turn = ([a,b,c]) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  const crosses = (a,b,c,d) => turn([a,b,c]) * turn([a,b,d]) < -1e-6 && turn([c,d,a]) * turn([c,d,b]) < -1e-6;
+  let previousTip;
+  for (const id of ['buding', 'danjuan', 'danzai']) {
+    const art = builtinSkin(id).manifest.tail;
+    const tail = new BudingTail({ width: 420, height: 440 }, art, 1);
+    const restTip = tail.points(0).at(-1);
+    assert.notDeepEqual(restTip, previousTip);
+    previousTip = restTip;
+    assert.ok(tail.points(0)[0].x < art.root.x - 12, `${id}: hip attachment is buried`);
+    for (const destination of [leftEnter, rightEnter, space]) {
+      for (const amount of [0, 0.01, 0.15, 0.45, 0.60, 0.75, 0.9, 1]) {
+        const reach = { target: destination, destination, amount };
+        tail.draw({}, 0, reach, 'whole');
+        tail.draw({}, 0, reach, 'root');
+        tail.draw({}, 0, reach, 'front');
+        const [whole, root, front] = render.mock.calls.slice(-3).map(call => call.arguments[2]);
+        assert.ok(root.length >= 4 && root.length < whole.length / 3, id);
+        assert.deepEqual(root.slice(-2), front.slice(0, 2), 'the two layers share a strip at the hip');
+        assert.deepEqual([...root, ...front.slice(2)], whole, 'no slice is cropped during a short press');
+        const [a,b] = whole[0].target;
+        assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 18, `${id}: full-width hip`);
+        assert.ok(whole.every(face => turn(face.target) * turn(face.source) > 0), `${id}: triangle winding at ${amount}`);
+        const strips = whole.filter((_, i) => i % 2 === 0);
+        const last = whole.at(-1).target;
+        const contour = [...strips.map(face => face.target[0]), last[2], last[1], ...strips.map(face => face.target[1]).reverse()];
+        for (let i = 0; i < contour.length - 3; i++) {
+          for (let j = i + 2; j < contour.length - (i === 0 ? 1 : 0); j++) {
+            assert.ok(!crosses(contour[i], contour[i + 1], contour[j], contour[(j + 1) % contour.length]), `${id}: outline crosses at ${amount}`);
+          }
+        }
+        if (amount === 1) {
+          const tip = tail.points(0, reach).at(-1);
+          assert.ok(Math.hypot(tip.x - destination.x, tip.y - destination.y) < 1e-6, id);
+        }
+      }
+    }
+    const across = tail.points(0, { target: leftEnter, amount: 1 }).filter(point => point.x > 130 && point.x < 220);
+    assert.ok(across.length > 3 && across.every(point => point.y > 316), id);
+
+    // A skin with a wider painted hip should hide the base all the way to its real outline.
+    const hipEdge = Math.floor(art.root.x + 7);
+    const torso = { width: 420, height: 440, getContext: () => ({ getImageData: (_x, _y, width, height) => {
+      const data = new Uint8ClampedArray(width * height * 4);
+      for (let y = 0; y < height; y++) for (let x = 0; x <= hipEdge; x++) data[4 * (y * width + x) + 3] = 255;
+      return { data };
+    } }) };
+    const attached = new BudingTail({ width: 420, height: 440 }, art, 1, torso);
+    attached.draw({}, 0, { target: leftEnter, amount: 1 }, 'front');
+    const [left, right] = render.mock.calls.at(-1).arguments[2][0].target;
+    assert.ok(Math.min(left.x, right.x) > hipEdge, `${id}: the front layer begins outside the painted hip`);
+  }
+});
+
+test('explicit anger and the third tail poke share one yowl without overlap', async (t) => {
+  const { BudingCatEngine } = await vite.ssrLoadModule('/src/catEngine.ts');
+  const { catAudio } = await vite.ssrLoadModule('/src/audio.ts');
+  const sound = t.mock.method(catAudio, 'playTailFlick', (_escalated, started) => started?.());
+  const playCalls = () => sound.mock.calls.map(call => call.arguments[0]);
+  let now = 2000;
+  t.mock.method(performance, 'now', () => now);
+  const noop = () => {};
+  const spring = { x: 0, kick: noop };
+  const engine = Object.assign(Object.create(BudingCatEngine.prototype), {
+    lastAngryYowlAt: -Infinity, tailYowlStartAt: -Infinity, expression: null,
+    wakeCat: noop, wakeAction: noop, resetPetStrokes: noop,
+    beginExpression(name, time, duration) { this.expression = { name, until: time + duration }; },
+    tailPokeTimes: [], liveTailCurvePts: [], fxParticles: [],
+    squashSpring: spring, tailRecoilSpring: spring, crossSpring: spring, earPerkSpring: spring,
+  });
+  engine.triggerCrossDemo();
+  engine.triggerCrossDemo();
+  for (let i = 0; i < 3; i++) engine.triggerTailPokeDemo();
+  assert.deepEqual(playCalls(), [true, false, false]);
+
+  now += 1000;
+  engine.expression = null;
+  engine.triggerCrossDemo(false);
+  assert.deepEqual(playCalls(), [true, false, false], 'automatic AI pose should stay silent');
+  for (let i = 0; i < 3; i++) engine.triggerTailPokeDemo();
+  assert.deepEqual(playCalls(), [true, false, false, false, false, true]);
+  now += 1000;
+  engine.privacyMode = true;
+  engine.triggerCrossDemo();
+  assert.equal(sound.mock.callCount(), 6);
 });

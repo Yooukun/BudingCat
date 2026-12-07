@@ -6,7 +6,7 @@
     <a href="https://github.com/Yooukun/BudingCat/releases/tag/v0.2.0"><img alt="v0.2.0" src="https://img.shields.io/badge/版本-0.2.0-c87039"></a>
     <img alt="macOS Apple 芯片" src="https://img.shields.io/badge/macOS-Apple%20Silicon-54504b">
     <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-54504b">
-    <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-63815e"></a>
+    <a href="LICENSE"><img alt="License GPLv3" src="https://img.shields.io/badge/License-GPLv3-63815e"></a>
   </p>
 </div>
 
@@ -63,8 +63,12 @@ npm run tauri:dev
 npm run tauri:build
 ```
 
-## 开源协议与致谢
+## 开源协议与版权
 
 Copyright (c) 2026 XANDER NG
 
-BudingCat 采用 [MIT 许可证](LICENSE)。感谢上游 **KuroCat** 及其贡献者，让这只小猫有了起点。许可证保留了上游 MIT 声明，第三方代码和音频来源见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+BudingCat 的程序代码采用 [GNU 通用公共许可证第 3 版（GPLv3）](LICENSE)。感谢 **KuroCat** 及其贡献者为这只小猫打下基础。KuroCat 上游代码和 Mechvibes 的 18 个键盘音频保留原始 MIT 许可。第三方来源和完整条款见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+BudingCat 的品牌、应用图标与 Logo、布丁／蛋卷／蛋仔的官方原创美术，以及原创录音 `tail_poke_yowl.mp3` 由 XANDER NG 保留全部版权。这些素材仅限随 BudingCat 官方软件分发及个人非商业使用。单独商用、二次分发或用于其他软件和衍生作品，须取得书面授权。
+
+欢迎用 DIY 工坊和 [开放皮肤格式](docs/budingcat-v2.md) 制作、导出和分享你有权使用的素材。
