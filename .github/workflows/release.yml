@@ -1,0 +1,56 @@
+name: BudingCat installer candidates
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'src-tauri/**'
+      - '*.html'
+      - 'package*.json'
+      - 'scripts/macos-codesign.sh'
+      - 'scripts/macos-signing.requirement'
+      - '.github/workflows/release.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            artifact: budingcat-macos-arm64
+            output: src-tauri/target/release/bundle/BudingCat-*-macOS-arm64.zip
+          - os: windows-2022
+            artifact: budingcat-windows-x64
+            output: src-tauri/target/release/bundle/nsis/*-setup.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        run: npm run tauri:build -- --bundles nsis -- --locked
+      - name: Compile macOS pull requests
+        if: runner.os == 'macOS' && github.event_name == 'pull_request'
+        run: npm run tauri:build -- --bundles app -- --locked
+      - name: Build and verify the signed macOS package
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        env:
+          MACOS_SIGNING_CERT_P12_BASE64: ${{ secrets.MACOS_SIGNING_CERT_P12_BASE64 }}
+          MACOS_SIGNING_CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
+        run: npm run tauri:build:mac
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.output }}
+          if-no-files-found: error

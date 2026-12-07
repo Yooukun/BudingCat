@@ -1,0 +1,91 @@
+:root {
+  --buding-accent: #efb487;
+  --buding-accent-hover: #f7c8a6;
+  --buding-accent-rgb: 227, 156, 111;
+  --buding-contrast-rgb: 255, 231, 213;
+  --buding-ink: #fff0e4;
+  --buding-muted: #c4a99b;
+  --buding-secondary: #e0c8bb;
+  --buding-on-accent: #342017;
+  --buding-well: #3b2b23;
+  --buding-control: #4b372d;
+  --buding-progress-start: #ca7b53;
+  --buding-slider-rest: #634b3e;
+  --buding-panel: rgba(38, 29, 25, .98);
+  --buding-status-surface: rgba(46, 33, 27, .94);
+  --buding-status-text: #fff1e5;
+  --buding-status-outline: #8e6551;
+}
+
+.agent-bubble[data-tone='working'] {
+  --buding-status-outline: var(--buding-accent);
+  --buding-status-text: #ffd5b2;
+}
+
+.agent-bubble[data-tone='thinking'] {
+  --buding-status-outline: #b898b1;
+  --buding-status-text: #ecd1e5;
+}
+
+.agent-bubble[data-tone='waiting'] {
+  --buding-status-outline: #dbaf60;
+  --buding-status-text: #ffe0a4;
+}
+
+.agent-bubble[data-tone='done'] {
+  --buding-status-outline: #a4b885;
+  --buding-status-text: #d9e7bc;
+}
+
+.agent-bubble[data-tone='error'] {
+  --buding-status-outline: #d59688;
+  --buding-status-text: #ffd0c6;
+}
+
+.agent-bubble-stack[data-theme='light'] .agent-bubble {
+  --buding-status-surface: rgba(255, 249, 240, .98);
+  --buding-status-text: #52372b;
+  --buding-status-outline: #c79b84;
+  box-shadow: 0 3px 11px rgba(74, 50, 37, .17);
+}
+
+.agent-bubble-stack[data-theme='light'] .agent-bubble[data-tone='working'] {
+  --buding-status-text: #793c20;
+  --buding-status-outline: #cf946e;
+}
+
+.agent-bubble-stack[data-theme='light'] .agent-bubble[data-tone='thinking'] {
+  --buding-status-text: #67435f;
+  --buding-status-outline: #b699b0;
+}
+
+.agent-bubble-stack[data-theme='light'] .agent-bubble[data-tone='waiting'] {
+  --buding-status-text: #6b4a18;
+  --buding-status-outline: #cfa766;
+}
+
+.agent-bubble-stack[data-theme='light'] .agent-bubble[data-tone='done'] {
+  --buding-status-text: #48582b;
+  --buding-status-outline: #99ab76;
+}
+
+.agent-bubble-stack[data-theme='light'] .agent-bubble[data-tone='error'] {
+  --buding-status-text: #813e36;
+  --buding-status-outline: #c78b83;
+}
+
+html[data-theme='light'] {
+  --buding-accent: #984624;
+  --buding-accent-hover: #ac5532;
+  --buding-accent-rgb: 169, 85, 46;
+  --buding-contrast-rgb: 98, 52, 32;
+  --buding-ink: #36251e;
+  --buding-muted: #6d5144;
+  --buding-secondary: #60483b;
+  --buding-on-accent: #fff8ef;
+  --buding-well: #f7e9dc;
+  --buding-control: #eddbca;
+  --buding-panel: #fff9f0;
+  --buding-progress-start: #d99468;
+  --buding-slider-rest: #e9d7c7;
+}

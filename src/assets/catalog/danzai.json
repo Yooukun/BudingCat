@@ -1,0 +1,10 @@
+{
+  "id": "danzai",
+  "name": "蛋仔",
+  "emoji": "🐈",
+  "builtin": true,
+  "pattern": "tabby",
+  "furColor": "#886048",
+  "eyeColorTop": "#b2a05d",
+  "pawColor": "#f7e8d5"
+}

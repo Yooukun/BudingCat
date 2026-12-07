@@ -1,0 +1,19 @@
+[
+  {"schemaVersion":1,"device":"keyboard","id":"camp","name":"Camping","nameKey":"desk_skin.camp","layouts":["65","98","108"]},
+  {"schemaVersion":1,"device":"keyboard","id":"cream-pudding","name":"Cream Pudding","nameKey":"desk_skin.cream_pudding","layouts":["65","98","108"]},
+  {"schemaVersion":1,"device":"keyboard","id":"classic","name":"Classic","nameKey":"desk_skin.classic","layouts":["65","98","108"]},
+  {"schemaVersion":1,"device":"keyboard","id":"mac-silver","name":"Silver","nameKey":"desk_skin.mac_silver","layouts":["macbook"]},
+  {"schemaVersion":1,"device":"keyboard","id":"mac-black","name":"Space Black","nameKey":"desk_skin.mac_black","layouts":["macbook"]},
+  {"schemaVersion":1,"device":"mouse","id":"pro-x2","name":"BC Arena Black & White","nameKey":"desk_skin.pro"},
+  {"schemaVersion":1,"device":"mouse","id":"sakura-pink","name":"Sakura Pink","nameKey":"desk_skin.sakura"},
+  {"schemaVersion":1,"device":"mouse","id":"classic","name":"Classic","nameKey":"desk_skin.classic"},
+  {"schemaVersion":1,"device":"trackpad","id":"glass","name":"Silver Glass","nameKey":"desk_skin.glass"},
+  {"schemaVersion":1,"device":"trackpad","id":"graphite","name":"Graphite Glass","nameKey":"desk_skin.graphite"},
+  {"schemaVersion":1,"device":"tablet","id":"charcoal","name":"Charcoal","nameKey":"desk_skin.charcoal"},
+  {"schemaVersion":1,"device":"tablet","id":"clay","name":"Clay","nameKey":"desk_skin.clay"},
+  {"schemaVersion":1,"device":"gamepad","id":"xbe","name":"XBE Controller","nameKey":"desk_skin.xbe"},
+  {"schemaVersion":1,"device":"gamepad","id":"dualsense-edge","name":"DSE Controller","nameKey":"desk_skin.edge"},
+  {"schemaVersion":1,"device":"gamepad","id":"classic","name":"Classic","nameKey":"desk_skin.classic"},
+  {"schemaVersion":1,"device":"headphones","id":"silver","name":"Silver Headset","nameKey":"desk_skin.silver"},
+  {"schemaVersion":1,"device":"headphones","id":"classic","name":"Classic","nameKey":"desk_skin.classic"}
+]

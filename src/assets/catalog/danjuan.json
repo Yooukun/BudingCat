@@ -1,0 +1,10 @@
+{
+  "id": "danjuan",
+  "name": "蛋卷",
+  "emoji": "🐈",
+  "builtin": true,
+  "pattern": "tabby",
+  "furColor": "#db9855",
+  "eyeColorTop": "#9b8037",
+  "pawColor": "#e6a96d"
+}
