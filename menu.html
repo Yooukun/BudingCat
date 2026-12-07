@@ -331,6 +331,18 @@
                   <button class="seg-btn" data-kborient="viewer" data-i18n="menu.kb_viewer" type="button">面向观众</button>
                 </div>
               </div>
+              <div class="setting-row tail-key-row">
+                <span class="setting-label" data-i18n="menu.tail_label">尾巴拍键</span>
+                <div class="seg-control seg-4" role="group" data-i18n-title="menu.tail_label">
+                  <button class="seg-btn" data-tailmode="smart" data-i18n="menu.tail_smart" type="button">智能</button>
+                  <button class="seg-btn" data-tailmode="custom" data-i18n="menu.tail_custom" type="button">自定义</button>
+                  <button class="seg-btn" data-tailmode="edge" data-i18n="menu.tail_edge" type="button">边缘</button>
+                  <button class="seg-btn" data-tailmode="off" data-i18n="menu.tail_off" type="button">关闭</button>
+                </div>
+              </div>
+              <button id="btn-pick-tail" class="sub-action-btn tail-key-pick" type="button" data-action="open-tail-picker" hidden>
+                <span data-i18n="menu.tail_pick_btn">去键盘上点选</span> · <span id="tail-keys-count"></span>
+              </button>
             </div>
           </section>
   <section class="menu-card collapsible-section" id="peripherals-card" data-collapse-card="peripherals">

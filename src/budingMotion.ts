@@ -4,6 +4,7 @@ import type { BudingTailReach } from './budingTail';
 import type { BudingPoint } from './budingTexture';
 
 export interface BudingMotion {
+  expression?: 'happy' | 'angry' | 'boop' | 'chin' | 'dizzy' | 'sleep';
   seat?: BudingPoint;
   deskLean?: number;
   gaze?: BudingPoint;

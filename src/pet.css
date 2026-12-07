@@ -86,20 +86,20 @@ html.win7-ulw-mode .treat-hud-pill {
 /* Top Floating Treat Feeding HUD Pill */
 .treat-hud-pill {
   position: fixed;
-  top: calc(var(--bubble-headroom, 0px) + 8px);
-  left: calc(
-    var(--bubble-pad-left, 0px) +
-      var(
-        --bubble-stage-w,
-        calc(100vw - var(--bubble-pad-left, 0px) - var(--bubble-pad-right, 0px))
-      ) * 0.5
+  top: 8px;
+  left: clamp(
+    calc(var(--treat-hud-half-width, 0px) + 4px),
+    calc(var(--bubble-pad-left, 0px) + var(--bubble-stage-w, 100vw) * .5),
+    calc(100vw - var(--treat-hud-half-width, 0px) - 4px)
   );
   transform: translateX(-50%);
   z-index: 9500;
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100vw - 8px);
   padding: 5px 11px;
   border-radius: 999px;
   background: var(--buding-panel);
@@ -143,19 +143,21 @@ html.win7-ulw-mode .treat-hud-pill {
 
 .treat-hud-text {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
+.treat-hud-pill[data-measure] { max-width: none; }
+.treat-hud-pill[data-measure] .treat-hud-text { white-space: nowrap; }
 
 .treat-hud-bar {
-  width: 44px;
+  width: clamp(22px, calc(100vw - var(--treat-hud-copy-width, 220px) - 8px), 44px);
   height: 5px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(103, 61, 38, .24);
   overflow: hidden;
   flex-shrink: 0;
 }
+
+html[data-theme="dark"] .treat-hud-bar { background: rgba(255, 244, 224, .20); }
 
 .treat-hud-bar-fill {
   display: block;
@@ -166,11 +168,7 @@ html.win7-ulw-mode .treat-hud-pill {
   transition: width 0.08s linear;
 }
 
-@media (max-width: 240px) {
-  .treat-hud-bar {
-    display: none;
-  }
-}
+.treat-hud-pill[data-measure] .treat-hud-bar { width: 44px; }
 
 #pet-canvas.tail-key-hover {
   cursor: pointer;

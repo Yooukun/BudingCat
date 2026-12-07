@@ -217,7 +217,8 @@ export class BudingActor {
     if (!this.torso) return null;
     const seat = motion.seat ?? { x: centerX, y: footY };
     const busy = Boolean(motion.typing || motion.pointer || motion.deskBusy);
-    const depth = asleep ? 1 : motion.sleepDepth ?? 0;
+    const depth = motion.sleepDepth ?? (asleep ? 1 : 0);
+    const expression = motion.expression;
     let blink = Math.max(motion.blink ?? 0, motion.doze?.lids ?? 0);
     let bob = Math.sin(now / 600) * .55;
     let rotation = motion.deskLean ?? 0;
@@ -229,11 +230,34 @@ export class BudingActor {
     if (privateMode) {
       blink = 1;
       gaze = neutralGaze;
-    } else if (depth > .18 && (asleep || !busy)) {
+    } else if (expression === 'sleep' || (!expression && depth > .18 && (asleep || !busy))) {
       pose = depth > .75 ? 'sleep' : depth > .5 ? 'sleepSettle' : depth > .32 ? 'sleepLower' : 'sleepTuck';
       blink = !this.extras.has('sleep') || depth > .48 ? 1 : depth;
       bob = Math.sin(now / 650) * .85;
       rotation += this.extras.has(pose) ? 0 : depth * .018 + Math.sin(now / 1130) * .013;
+    } else if (expression === 'happy') {
+      if (this.extras.has('happy')) pose = 'happy';
+      else petSmile = 1;
+      gaze = neutralGaze;
+      bob -= (1 + Math.sin(now / 125)) * 1.6;
+      rotation += Math.sin(now / 145) * .018;
+    } else if (expression === 'angry') {
+      pose = 'angry';
+      earFlick = -1.8;
+      rotation += .022 * (motion.cross?.lash ?? 0);
+      blink = 0;
+    } else if (expression === 'chin') {
+      petSmile = .96;
+      gaze = neutralGaze;
+      bob -= 2.4;
+      rotation += .069 * Math.sin(now / 210);
+    } else if (expression === 'boop' && motion.boop) {
+      blink = motion.boop.sneeze;
+      rotation += motion.boop.shake * .62;
+      bob += motion.boop.converge * 3.4 + motion.boop.sneeze * 5;
+    } else if (expression === 'dizzy' && motion.dizzy) {
+      blink = 0;
+      rotation += Math.sin(motion.dizzy.wobble) * .16 * motion.dizzy.amount;
     } else if (motion.doze && !busy && !this.extras.has('sleep')) {
       if (motion.doze.lids > .42) blink = 1;
       rotation += motion.doze.nod * .032;
@@ -287,14 +311,15 @@ export class BudingActor {
       rotation += .027;
     }
     if (!privateMode && depth <= .18 && this.status === 'working' && pose === 'torso' &&
-      !petSmile && !motion.boop && !motion.dizzy && !motion.scruff) {
+      !expression && !petSmile && !motion.boop && !motion.dizzy && !motion.scruff) {
       gaze = { x: 0, y: .72 };
       bob += 1.8;
     }
     if (!privateMode && !busy && now - this.tapAt < 500) {
       bob += Math.sin((now - this.tapAt) / 500 * Math.PI) * -3;
     }
-    if ((privateMode || depth > .18) && !this.extras.has(pose)) limbs = this.restingLimbs(seat);
+    if ((privateMode || pose.startsWith('sleep') || expression === 'chin' || expression === 'happy') &&
+      !this.extras.has(pose)) limbs = this.restingLimbs(seat);
     const extra = this.extras.get(pose);
     return {
       image: extra ?? this.torso, pose, stageTap: false,
@@ -305,7 +330,7 @@ export class BudingActor {
       limbs: extra ? undefined : limbs,
       armPose: motion.desk === 'gamepad' ? 'gamepad' : motion.desk === 'tablet' ? 'reach' : 'typing',
       tailReach: !privateMode && !extra ? motion.tailReach : undefined,
-      thump: motion.cross && !extra ? { target: { x: 311, y: 319 - motion.cross.lift * 38 }, amount: motion.cross.amount, cue: 'thump' } : undefined,
+      thump: !privateMode && motion.cross ? { target: { x: 311, y: 319 - motion.cross.lift * 38 }, amount: motion.cross.amount * (.25 + .75 * motion.cross.lift), cue: 'thump' } : undefined,
     };
   }
 
@@ -314,6 +339,31 @@ export class BudingActor {
     const y = p.y - frame.offset.y - footY;
     const c = Math.cos(frame.rotation), s = Math.sin(frame.rotation);
     return { x: centerX + x * c + y * s, y: footY - x * s + y * c };
+  }
+
+  headHitZones(seat: BudingPoint, rotation: number) {
+    const { center, headWidth, earTopY } = this.head;
+    const eyeY = (this.eyes[0].ellipse[1] + this.eyes[1].ellipse[1]) / 2;
+    const ellipse = (y: number, rx: number, ry: number) => {
+      const x = center.x - centerX;
+      const dy = y - footY;
+      return {
+        x: seat.x + x * Math.cos(rotation) - dy * Math.sin(rotation),
+        y: seat.y + x * Math.sin(rotation) + dy * Math.cos(rotation),
+        rx, ry,
+      };
+    };
+    const crown = Math.min(center.y - 8, earTopY);
+    const lowerFace = Math.max(eyeY + headWidth * .34, center.y + headWidth * .37);
+    // The ears sit diagonally outward from the crown. Extend the upper half
+    // so the ellipse hugs both ear tips without adding reach below the face.
+    const headTop = crown - headWidth * .23;
+    const headBottom = lowerFace + headWidth * .14;
+    return {
+      head: ellipse((headTop + headBottom) / 2, headWidth * .65, (headBottom - headTop) / 2),
+      nose: ellipse(eyeY + headWidth * .14, headWidth * .21, headWidth * .16),
+      chin: ellipse(eyeY + headWidth * .34, headWidth * .30, headWidth * .14),
+    };
   }
 
   private actorToWorld(frame: Frame, p: BudingPoint): BudingPoint {
@@ -412,7 +462,7 @@ export class BudingActor {
     } else {
       const { center, headphonesY, headWidth } = this.head;
       if (headphones > 0) paintBudingHeadphones(ctx, center.x, headphonesY, headWidth / 112, false, headphones, headset);
-      if (!tailOverDesk && frame.limbs) this.tail?.draw(ctx, frame.sway, this.localReach(frame));
+      if (!tailOverDesk && (frame.limbs || frame.pose === 'angry')) this.tail?.draw(ctx, frame.sway, this.localReach(frame));
       this.drawTorso(ctx, frame);
       if (frame.limbs) paintBudingEyes(ctx, this.eyes, frame.image, frame.gaze, frame.blink, frame.converge,
         frame.spiral, frame.petSmile, frame.pose === 'angry');

@@ -873,7 +873,7 @@ class CatAudio {
       const isAlt = button === 'right' || button === 'middle';
       const slot: TypingSoundSlot = isAlt ? 'mouse_down1' : 'mouse_down0';
       const rate = isAlt ? this.randRange(0.96, 0.99) : this.randRange(0.985, 1.015);
-      const gain = 0.44 * this.randRange(0.94, 1.04);
+      const gain = 0.68 * this.randRange(0.94, 1.04);
       this.playTypingSlot(slot, gain, rate, 0.24);
     } catch {
       // Never throw on blocked autoplay or missing audio hardware
@@ -884,7 +884,7 @@ class CatAudio {
     if (!this.typingSoundEnabled || this.isEffectivelyMuted()) return;
     try {
       const rate = this.randRange(0.985, 1.015);
-      const gain = 0.48 * this.randRange(0.94, 1.04);
+      const gain = 0.60 * this.randRange(0.94, 1.04);
       this.playTypingSlot('mouse_up0', gain, rate, 0.24);
     } catch {
       // Never throw on blocked autoplay or missing audio hardware

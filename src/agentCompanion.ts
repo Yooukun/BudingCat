@@ -43,9 +43,9 @@ export interface AgentCompanionTarget {
   onAgentKeyDown?(vk: number, repeat?: boolean): void;
   triggerAgentCommand?(): void;
   triggerCuriousDemo(duration?: number): void;
-  triggerCrossDemo(): void;
+  triggerCrossDemo(explicit?: boolean): void;
   triggerSleepDemo(): void;
-  triggerHappyDemo?(duration?: number): void;
+  triggerHappyDemo?(duration?: number, explicit?: boolean): void;
   triggerBoopDemo?(): void;
   triggerChinScratchDemo?(duration?: number): void;
   triggerDizzyDemo?(duration?: number): void;
@@ -363,7 +363,7 @@ export class AgentCompanionController {
       case 'done': {
         guard.doneAt = nowPerf;
         if (reactionTarget?.triggerHappyDemo) {
-          reactionTarget.triggerHappyDemo(2800);
+          reactionTarget.triggerHappyDemo(2800, false);
         } else {
           reactionTarget?.triggerCuriousDemo(2200);
         }
@@ -382,7 +382,7 @@ export class AgentCompanionController {
         break;
       }
       case 'error': {
-        reactionTarget?.triggerCrossDemo();
+        reactionTarget?.triggerCrossDemo(false);
         this.showBubble(
           sessionKey,
           displayLabel,

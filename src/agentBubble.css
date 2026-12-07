@@ -64,7 +64,7 @@
 [data-bubble-style][data-theme="dark"] .agent-bubble[data-tone="done"] { --agent-tone: #5BC28B; }
 [data-bubble-style][data-theme="dark"] .agent-bubble[data-tone="error"] { --agent-tone: #EE7870; }
 [data-bubble-style][data-theme="dark"] .agent-bubble[data-tone="reward"] { --agent-tone: #F29B59; }
-.agent-state-icon { flex: none; color: var(--agent-tone, var(--m-accent)); }
+.agent-state-icon { display: block; flex-shrink: 0; translate: 0 .5px; color: var(--agent-tone, var(--m-accent)); }
 [data-tone="working"] .agent-state-icon { animation: agent-paw-pulse 1.5s ease-in-out infinite; }
 [data-tone="thinking"] .agent-state-icon circle { animation: agent-dot-pulse 1.35s ease infinite; }
 [data-tone="thinking"] .agent-state-icon circle:nth-child(2) { animation-delay: .16s; }

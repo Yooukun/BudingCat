@@ -267,3 +267,13 @@ test('clipboard import prefers a supported image and skips plain text and other 
   assert.equal(clipboardImage({ items: [text], files: [{ name: 'vector.svg', type: 'image/svg+xml' }] }), undefined);
   assert.equal(clipboardImage(null), undefined);
 });
+
+test('trial stage allows a 75% minimum while the editor remains at 100%', () => {
+  const initial = defaultViewport();
+  const point = { x: 60, y: 71 };
+  assert.equal(zoomViewport(initial, .5, point), initial);
+  const trial = zoomViewport(initial, .5, point, .75);
+  assert.equal(trial.scale, .75);
+  assert.deepEqual(worldPoint(trial, point), worldPoint(initial, point));
+  assert.equal(zoomViewport(trial, 5, point, .75).scale, 4);
+});

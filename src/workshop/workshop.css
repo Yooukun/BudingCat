@@ -174,10 +174,13 @@ input[type="range"] { width: 100%; min-width: 0; display: block; margin: 2px 0 0
   border: var(--m-border-w) solid var(--m-border-soft); overflow: hidden;
 }
 #preview-canvas {
-  display: block; position: absolute; left: 50%; top: 50%;
-  transform: translate(-50%, -50%); width: 100%; height: 100%;
+  display: block; position: absolute; inset: 0;
+  transform-origin: 0 0; width: 100%; height: 100%; pointer-events: none;
 }
-.preview-scene.is-zoomed #preview-canvas { width: 150%; height: 150%; }
+.preview-scene { cursor: grab; touch-action: none; }
+.preview-scene.grabbing { cursor: grabbing; }
+.tool-icon { display: inline-block; flex: none; vertical-align: -3px; margin-inline-end: 3px; }
+#preview-scale { min-width: 42px; }
 .pose-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
 .pose-grid button { min-height: 21px; padding-block: 0; font-size: 11px; }
 .motions { display: grid; grid-template-columns: 1fr 1fr; }

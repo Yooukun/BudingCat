@@ -16,8 +16,8 @@ export function worldPoint(view: Viewport, point: PixelPoint): PixelPoint {
   return { x: (point.x - view.offset.x) / view.scale, y: (point.y - view.offset.y) / view.scale };
 }
 
-export function zoomViewport(view: Viewport, requestedScale: number, pivot: PixelPoint): Viewport {
-  const scale = clamp(Math.round(requestedScale * 10000) / 10000, MIN_ZOOM, MAX_ZOOM);
+export function zoomViewport(view: Viewport, requestedScale: number, pivot: PixelPoint, minimum = MIN_ZOOM): Viewport {
+  const scale = clamp(Math.round(requestedScale * 10000) / 10000, minimum, MAX_ZOOM);
   if (scale === view.scale) return view;
   const at = worldPoint(view, pivot);
   return { scale, offset: { x: pivot.x - at.x * scale, y: pivot.y - at.y * scale } };

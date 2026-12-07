@@ -1,3 +1,4 @@
+import { DEFAULT_TAIL_KEY_IDS, type TailKeyMode } from './tailKeyTypes';
 import type { CollarColorId } from './catNameTag';
 import type { GamepadInputState } from './gamepadTypes';
 import './theme.css';
@@ -70,6 +71,8 @@ interface ObsAppSettings {
   whiteKeyboard?: boolean;
   deskSkins?: DeskSkins;
   keyboardOrientation?: KeyboardOrientation;
+  tailKeyMode?: TailKeyMode;
+  tailKeyIds?: string[];
   collarColor?: CollarColorId;
   catNameTags?: CatNameTagMap;
   headphoneMode?: ObsHeadphoneMode;
@@ -450,6 +453,7 @@ function applyState(): void {
   engine.onTrackpad(lastPadPoints);
   engine.setDeskSkins(normalizeDeskSkins(currentSettings.deskSkins));
   engine.setKeyboardConfig(layout, orient, macbookIsSilver(currentSettings.deskSkins, currentSettings.whiteKeyboard));
+  engine.setTailKeyConfig(currentSettings.tailKeyMode ?? 'smart', currentSettings.tailKeyIds ?? DEFAULT_TAIL_KEY_IDS);
   engine.setRenderScale(overrideScale ?? 1.0);
   engine.setGameActive(gameActive || gpuEcoActive);
   const anchorCoords = obsEyeAnchorCoords(resolveActiveObsEyeAnchor());

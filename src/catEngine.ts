@@ -41,6 +41,8 @@ import type { PetInteractionEvent, PetTapZone } from './petInteraction';
 import { TREAT_FLAVORS, type TreatFlavor, type TreatPhase, type TreatStatusSnapshot } from './treatTypes';
 import {
   TAIL_KEY_PRESETS,
+  DEFAULT_TAIL_KEY_IDS,
+  type TailKeyMode,
   type KeyboardOrientation,
 } from './tailKeyTypes';
 import type { CatNameTagConfig } from './catNameTag';
@@ -49,6 +51,9 @@ import { computeAnchoredScreenGaze, type ScreenGazeAnchorPoint } from './obsEyeA
 import { computeBodySpotTransform, computeDesktop2DViewportTransform } from './cat2dMath';
 
 import { paintBudingHeadphones, dualSense, paintBudingGamepad, paintXbeGamepad, traceBudingControllerShell, xbe } from './budingAccessories';
+
+const EDGE_PROTECTED_WASD_IDS = new Set(['q', 'w', 'e', 'a', 's', 'd', 'z', 'x', 'c', 'space']);
+const KEY_RELEASE_GLOW_MS = 90;
 
 export const LOGICAL_W = 420;
 export const LOGICAL_H = 440;
@@ -398,6 +403,8 @@ export class BudingCatEngine {
   }
   public keyboardLayout: KeyboardLayoutId = '65';
   public keyboardOrientation: KeyboardOrientation = 'cat';
+  public tailKeyMode: TailKeyMode = 'smart';
+  private tailKeyIdSet = new Set<string>(DEFAULT_TAIL_KEY_IDS);
   private tailPickerActive = false;
   private tailPickerSelection: ReadonlySet<string> | null = null;
   private tailPickerHoverId: string | null = null;
@@ -468,7 +475,10 @@ export class BudingCatEngine {
 
   public setPrivacyMode(active: boolean): void {
     this.wakeAction();
-    if (active) this.manualNapAt = -Infinity;
+    if (active) {
+      this.manualNapAt = -Infinity;
+      this.expression = null;
+    }
     this.privacyMode = active;
     if (active) {
       this.finishHandover();
@@ -961,6 +971,22 @@ export class BudingCatEngine {
     return { w: this.logicalW, h: this.logicalH };
   }
 
+  public setTailKeyConfig(mode: TailKeyMode, keyIds: readonly string[]): void {
+    const valid: TailKeyMode =
+      mode === 'custom' || mode === 'edge' || mode === 'off' ? mode : 'smart';
+    this.tailKeyMode = valid;
+    this.tailKeyIdSet = new Set(
+      (Array.isArray(keyIds) ? keyIds : []).map((id) => String(id).trim().toLowerCase()).filter(Boolean),
+    );
+    if (this.tailKeyMode === 'off') {
+      this.buding?.cancelTap();
+      this.catTail.active = false;
+      this.catTail.heldVks.clear();
+      this.catTailHeldAt.clear();
+    }
+    this.wakeAction();
+  }
+
   public setTailPickerActive(active: boolean, selection?: ReadonlySet<string>): void {
     this.tailPickerActive = Boolean(active);
     this.tailPickerSelection = this.tailPickerActive ? selection ?? null : null;
@@ -1266,6 +1292,19 @@ export class BudingCatEngine {
     };
   }
 
+  private paintedHeadZones() {
+    const actor = this.buding;
+    if (!actor) return null;
+    const { seat, deskLean = 0 } = this.budingSeat();
+    return actor.headHitZones(seat, deskLean);
+  }
+
+  public paintedHeadBounds(): [number, number, number, number] | null {
+    const head = this.paintedHeadZones()?.head;
+    return head ? [head.x / this.logicalW, head.y / this.logicalH,
+      head.rx / this.logicalW, head.ry / this.logicalH] : null;
+  }
+
   public getCatHitZonesLogical(): {
     nose: { x: number; y: number; rx: number; ry: number };
     chin: { x: number; y: number; rx: number; ry: number };
@@ -1286,10 +1325,11 @@ export class BudingCatEngine {
     const chinC = rotHead(wShift * 0.75, 41);
     const headC = rotHead(0, -14);
     const torsoC = this.spinePoint(0.72, breath);
+    const painted = this.paintedHeadZones();
     return {
-      nose: { x: noseC.x, y: noseC.y, rx: 34, ry: 28 },
-      chin: { x: chinC.x, y: chinC.y, rx: 35, ry: 19 },
-      head: { x: headC.x, y: headC.y, rx: 58, ry: 38 },
+      nose: painted?.nose ?? { x: noseC.x, y: noseC.y, rx: 34, ry: 28 },
+      chin: painted?.chin ?? { x: chinC.x, y: chinC.y, rx: 35, ry: 19 },
+      head: painted?.head ?? { x: headC.x, y: headC.y, rx: 58, ry: 38 },
       body: { x: torsoC.x, y: torsoC.y, rx: 68, ry: 56 },
       tailPts: this.liveTailCurvePts,
     };
@@ -1303,6 +1343,8 @@ export class BudingCatEngine {
       return dx * dx + dy * dy <= 1.0;
     };
     if (inEllipse(z.nose)) return 'nose';
+    if (this.buding && inEllipse(z.chin)) return 'chin';
+    if (this.buding && inEllipse(z.head)) return 'head';
     if (this.peekAmount < 0.55 && z.tailPts.length > 0) {
       const hitPts = (pts: readonly Vec2[], rad: number) => {
         for (let i = 0; i < pts.length; i++) {
@@ -1595,6 +1637,56 @@ export class BudingCatEngine {
     return { mood, activeIdle: this.idleAct?.kind ?? null, peekEdge: this.peekEdge };
   }
 
+
+  private shouldUseTailForKey(
+    spec: KeySpec,
+    targetPoint: Vec2,
+    activelyMousing: boolean,
+    prevAnyKeyAt: number,
+    now: number,
+  ): boolean {
+    if (this.tailKeyMode === 'off') return false;
+    if (this.tailKeyMode === 'custom') {
+      return this.tailKeyIdSet.has(spec.id);
+    }
+    if (this.tailKeyMode === 'edge') {
+      if (EDGE_PROTECTED_WASD_IDS.has(spec.id)) return false;
+      const edgeThresholdX =
+        this.keyboardLayout === '108'
+          ? this.kbCenterX + this.kbWidth * 0.22
+          : this.keyboardLayout === '98'
+            ? this.kbCenterX + this.kbWidth * 0.26
+            : this.kbCenterX + this.kbWidth * 0.34;
+      return targetPoint.x >= edgeThresholdX;
+    }
+
+    // 'smart' (第三只手 · 智能忙碌时出尾):
+    // 1) Both hands occupied -> tail leaps in as a real third hand for any extra key!
+    let leftHeld = 0;
+    let rightHeld = 0;
+    let rightBusy = false;
+    for (const h of this.heldKeys.values()) {
+      if (h.side === 'left') leftHeld += 1;
+      else rightHeld += 1;
+    }
+    rightBusy =
+      rightHeld > 0 || (this.rightPaw.mode === 'poke' && now - this.rightPaw.lastActiveAt < 135);
+
+    const thirdHandBusy =
+      (activelyMousing && rightBusy) ||
+      (leftHeld > 0 && rightHeld > 0) ||
+      leftHeld + rightHeld >= 2;
+    if (thirdHandBusy) return true;
+
+    // 2) Satisfying punctuation flourish: tail slaps Enter / Numpad Enter right after typing a burst!
+    if (
+      (spec.id === 'enter' || spec.id === 'np_ent') &&
+      (this.typingEnergy > 0.24 || (now - prevAnyKeyAt < 450 && this.recentKeyTimes.length >= 2))
+    ) {
+      return true;
+    }
+    return false;
+  }
 
   private syncLayoutPositions(): void {
     if (this.keyboardLayout === '108') {
@@ -2044,6 +2136,8 @@ export class BudingCatEngine {
   private lastInputAt = performance.now();
   private asleep = false;
   private manualNapAt = -Infinity;
+  private expression: { name: NonNullable<BudingMotion['expression']>; until: number } | null = null;
+  private nextHappySparkAt = 0;
   private calmWakeUntil = -Infinity;
   private sleepAmount = 0;
   private breathPhase = 0;
@@ -2851,8 +2945,11 @@ export class BudingCatEngine {
   }
 
   /** Interactive demo trigger: immediately shows airplane ears + 3-beat grumpy tail desk-thump! */
-  public triggerCrossDemo(): void {
+  public triggerCrossDemo(explicit = true): void {
+    if (this.privacyMode) return;
     const now = performance.now();
+    if (explicit) this.beginExpression('angry', now, 3450);
+    else if (this.activeExpression(now)) return;
     this.buding?.react('error', now, 2100);
     this.wakeCat(now, 'gentle');
     this.wakeAt = -10000;
@@ -2887,11 +2984,10 @@ export class BudingCatEngine {
 
   /** Interactive demo trigger: immediately curls into sleepy loaf with floating Zzz! */
   public triggerSleepDemo(): void {
+    if (this.privacyMode) return;
     const now = performance.now();
-    if (this.buding) {
-      this.triggerWakeDemo();
-      this.manualNapAt = now;
-    }
+    this.beginExpression('sleep', now, Infinity);
+    this.manualNapAt = now;
     this.wakeAction(now);
     this.isCross = false;
     this.annoy = 0;
@@ -2903,8 +2999,15 @@ export class BudingCatEngine {
   }
 
   /** AI Companion trigger: cozy happy squint + soft blush celebration (without requiring cursor hover). */
-  public triggerHappyDemo(durationMs = 2600): void {
+  public triggerHappyDemo(durationMs = 2600, explicit = true): void {
+    if (this.privacyMode) return;
     const now = performance.now();
+    if (explicit) {
+      this.beginExpression('happy', now, durationMs);
+      this.nextHappySparkAt = now;
+    } else if (this.activeExpression(now)) {
+      return;
+    }
     this.buding?.react('done', now, durationMs);
     this.wakeCat(now, 'gentle');
     this.wakeAt = -10000;
@@ -2916,9 +3019,21 @@ export class BudingCatEngine {
     }
   }
 
+  private beginExpression(name: NonNullable<BudingMotion['expression']>, now: number, duration: number): void {
+    this.triggerWakeDemo();
+    this.expression = { name, until: now + duration };
+  }
+
+  private activeExpression(now: number): BudingMotion['expression'] {
+    if (!this.expression || now >= this.expression.until) return;
+    if (this.expression.name === 'sleep' && !this.asleep) return;
+    return this.expression.name;
+  }
+
   /** AI Companion trigger: gently wakes up the cat from sleep and clears transient expressions. */
   public triggerWakeDemo(): void {
     const now = performance.now();
+    this.expression = null;
     this.buding?.clearTransient();
     this.wakeCat(now, 'gentle');
     this.wakeAt = -10000;
@@ -3009,8 +3124,8 @@ export class BudingCatEngine {
   /** Interactive dizzy trigger: spinning spiral eyes + orbiting golden stars + wobbly head! */
   public triggerDizzyDemo(durationMs = 3800): void {
     if (this.privacyMode) return;
-    this.buding?.cancelSmile();
     const now = performance.now();
+    this.beginExpression('dizzy', now, durationMs);
     this.wakeCat(now, 'gentle');
     this.wakeAt = -10000;
     this.isCross = false;
@@ -3048,9 +3163,8 @@ export class BudingCatEngine {
   /** Interactive demo trigger: nose boop -> adorable cross-eyed stare + tiny kitten sneeze! */
   public triggerBoopDemo(): void {
     if (this.privacyMode) return;
-    this.buding?.cancelSmile();
-
     const now = performance.now();
+    this.beginExpression('boop', now, 1650);
     this.wakeCat(now, 'gentle');
     this.wakeAt = -10000;
     this.isCross = false;
@@ -3088,8 +3202,8 @@ export class BudingCatEngine {
   /** Interactive demo trigger: blissful chin scratch with lifted chin, hearts & warm deeper purr! */
   public triggerChinScratchDemo(durationMs = 2800): void {
     if (this.privacyMode) return;
-    this.buding?.cancelSmile();
     const now = performance.now();
+    this.beginExpression('chin', now, durationMs);
     this.wakeCat(now, 'gentle');
     this.wakeAt = -10000;
     this.isCross = false;
@@ -3141,7 +3255,7 @@ export class BudingCatEngine {
         this.tailYowlStartAt = ts;
         this.wakeAction(ts);
       });
-      this.triggerCrossDemo();
+      this.triggerCrossDemo(false);
     } else {
       catAudio.playTailFlick(false);
     }
@@ -3245,6 +3359,7 @@ export class BudingCatEngine {
       return;
     }
 
+    const prevAnyKeyAt = this.lastAnyKeyAt;
     this.lastAnyKeyAt = now;
     this.recentKeyTimes.push(now);
     if (this.recentKeyTimes.length > 26) this.recentKeyTimes.shift();
@@ -3283,6 +3398,47 @@ export class BudingCatEngine {
 
     let targetPoint = rawKeyPt;
     let chosen: PawState;
+    const useTail = this.shouldUseTailForKey(spec, rawKeyPt, activelyMousing, prevAnyKeyAt, now);
+    if (useTail) {
+      const clampedTailPt = this.getTailTargetPoint(spec);
+      if (!this.catTail.active && this.catTail.reach < 0.08) {
+        const hipRight = this.spinePoint(0.84, 0);
+        this.catTail.tipX = hipRight.x + 126;
+        this.catTail.tipY = hipRight.y - 37;
+      }
+      this.catTail.active = true;
+      this.catTail.heldVks.add(vk);
+      this.catTailHeldAt.set(vk, now);
+      this.catTail.targetX = clampedTailPt.x;
+      this.catTail.targetY = clampedTailPt.y;
+      // Continuous typing keeps the tip planted on the keycaps: only a key that arrives after a real pause
+      // gets the lift-and-slap windup, otherwise the tip would buzz at the keystroke rate.
+      const sinceLastPat = now - this.catTail.patAt;
+      this.catTail.patAt = now;
+      if (sinceLastPat >= TAIL_PAT_WINDUP_GAP_MS) this.catTail.tapAt = now;
+      this.catTail.impactSquash = 1.0;
+
+      // Subtle playful hip shift & rock as the tail pats the chosen key!
+      const tailSideSign = clampedTailPt.x >= this.catCenterX ? 1 : -1;
+      this.strikeRockVel += tailSideSign * (0.95 + this.typingEnergy * 0.65);
+      this.squashSpring.kick(0.95);
+      this.headTiltSpring.kick(tailSideSign * 0.32);
+      if (!activelyMousing) {
+        this.typingSwayVel +=
+          (keyBias * 1.15 + Math.cos(this.typingGroovePhase) * 0.75) *
+          (0.85 + this.typingEnergy * 0.35);
+      }
+
+      if (this.showKeyBubbles) {
+        const label = formatBubbleForVk(vk, spec, this.keyboardLayout);
+        if (label) {
+          this.spawnBubble(label, spec.id === 'space', clampedTailPt.x, now);
+        }
+      }
+      return;
+    }
+
+
 
     const splitCol =
       this.keyboardLayout === '108'
@@ -3396,7 +3552,8 @@ export class BudingCatEngine {
       const anim = this.keyAnims.get(spec.id);
       if (anim) {
         anim.pressed = false;
-        anim.pressAmount = 0;
+        anim.pressAmount = Math.min(anim.pressAmount, .32);
+        anim.lastHitAt = performance.now();
       }
     }
   }
@@ -3497,7 +3654,7 @@ export class BudingCatEngine {
   public onMouseDown(button: string, point?: PadPoint): void {
     if (!this.mouseVisible && !this.tabletActive) return;
     const now = performance.now();
-    if (now - this.manualNapAt < 350) return;
+    if (now - this.manualNapAt < 650) return;
     if (this.pad.enabled && !this.tabletActive) this.pad.press(point);
     this.wakeCat(now, 'abrupt');
     this.squashSpring.kick(1.2);
@@ -3573,6 +3730,8 @@ export class BudingCatEngine {
   private updatePurrFeedback(scruff: boolean, boop: boolean, dizzy: boolean): void {
     if (this.privacyMode || scruff || boop || dizzy) {
       catAudio.setPurrIntensity(0);
+    } else if (this.activeExpression(performance.now()) === 'happy') {
+      catAudio.setPurrIntensity(.48, 'normal');
     } else if (this.treatPhase === 'licking') {
       catAudio.setPurrIntensity(.76, 'normal');
     } else if (this.chinAmount > .25) {
@@ -3790,7 +3949,7 @@ export class BudingCatEngine {
       targetX: baseX,
       y: 292,
       targetY: staggerY,
-      rot: ((Math.random() - 0.5) * 4.5 * Math.PI) / 180,
+      rot: (Math.random() < .5 ? -1 : 1) * (2 + Math.random() * 3) * Math.PI / 180,
       createdAt: now,
       lifetime: 940,
     });
@@ -3944,7 +4103,7 @@ export class BudingCatEngine {
     if (boopActive && boopElapsed >= 0.42 && !this.boopSneezeFired) {
       this.boopSneezeFired = true;
       this.squashSpring.kick(2.6);
-      const headPt = this.spinePoint(0.24, 0);
+      const headPt = this.paintedHeadZones()?.head ?? this.spinePoint(0.24, 0);
       for (const s of [-1, 0, 1] as const) {
         this.fxParticles.push({
           kind: 'sneeze',
@@ -3984,6 +4143,16 @@ export class BudingCatEngine {
         size: 12 + Math.random() * 3,
         createdAt: now,
         lifetime: 1450,
+      });
+    }
+
+    if (this.activeExpression(now) === 'happy' && now >= this.nextHappySparkAt) {
+      this.nextHappySparkAt = now + 480;
+      const head = this.paintedHeadZones()?.head ?? this.spinePoint(.24, 0);
+      const side = Math.random() < .5 ? -1 : 1;
+      this.fxParticles.push({
+        kind: 'sparkle', x: head.x + side * 48, y: head.y - 22,
+        vx: side * 9, vy: -30, size: 10, createdAt: now, lifetime: 730,
       });
     }
 
@@ -4527,7 +4696,7 @@ export class BudingCatEngine {
       this.thumpPhase += dt * 2.55;
       const beat = Math.floor(this.thumpPhase);
       const u = this.thumpPhase - beat;
-      const restingBeat = beat % 4 === 3;
+      const restingBeat = this.expression?.name === 'angry' ? beat >= 3 : beat % 4 === 3;
       if (!restingBeat) {
         targetThumpLift =
           u < 0.58
@@ -4536,7 +4705,7 @@ export class BudingCatEngine {
               ? 1 - ((u - 0.58) / 0.14) ** 2
               : 0;
       }
-      targetThumpLash = Math.sin(this.thumpPhase * Math.PI * 0.5);
+      targetThumpLash = restingBeat ? 0 : Math.sin(this.thumpPhase * Math.PI * 0.5);
       const slamAt = beat + 0.72;
       if (!restingBeat && this.isCross && prevPhase < slamAt && this.thumpPhase >= slamAt) {
         this.onTailDeskSlam(now);
@@ -4717,7 +4886,7 @@ export class BudingCatEngine {
 
     for (const anim of this.keyAnims.values()) {
       if (!anim.pressed && anim.pressAmount > 0) {
-        anim.pressAmount = Math.max(0, anim.pressAmount - dt * 5.0);
+        anim.pressAmount = .32 * Math.max(0, 1 - (now - anim.lastHitAt) / KEY_RELEASE_GLOW_MS);
       }
     }
 
@@ -5261,7 +5430,7 @@ export class BudingCatEngine {
     ctx.restore();
   }
 
-  private budingMotion(now: number): BudingMotion {
+  private budingSeat() {
     const reachWeight = this.keyboardLayout === '108' && this.leftPaw.mode === 'mouse'
       ? Math.max(0, Math.min(1, (this.catCenterX - this.leftPaw.pos.x - 85) / 140)) : 0;
     const lean = this.buding ? deskReachOffset(this.buding.reach, this.pointerLean, reachWeight) : { x: 0, y: 0 };
@@ -5269,6 +5438,11 @@ export class BudingCatEngine {
       x: this.catCenterX + lean.x,
       y: this.catBaseY,
     };
+    return { seat, deskLean: lean.y };
+  }
+
+  private budingMotion(now: number): BudingMotion {
+    const { seat, deskLean } = this.budingSeat();
     if (this.privacyMode) return { seat };
     const typing = now - this.lastAnyKeyAt < 570 || this.heldKeys.size > 0;
     const mouseRecent = now - this.lastMouseClickAt < 320;
@@ -5296,7 +5470,8 @@ export class BudingCatEngine {
     });
     return {
       seat,
-      deskLean: lean.y,
+      deskLean,
+      expression: this.activeExpression(now),
       typing,
       key,
       limbs: { left: limb(this.leftPaw), right: limb(this.rightPaw) },
@@ -5368,7 +5543,7 @@ export class BudingCatEngine {
   private drawCatAliveFx(ctx: CanvasRenderingContext2D, now: number, breath: number): void {
     // 1) Pulsing comic anger vein (💢) beside upper head when grumpy/cross
     if (this.crossAmount > 0.12 && !this.privacyMode) {
-      const headPt = this.spinePoint(0.18, breath);
+      const headPt = this.paintedHeadZones()?.head ?? this.spinePoint(0.18, breath);
       const slamPulse = 1 + 0.24 * Math.max(0, 1 - (now - this.lastSlamAt) / 250);
       const sc = this.crossAmount * slamPulse;
       ctx.save();
@@ -5402,7 +5577,7 @@ export class BudingCatEngine {
 
     // 1b) Orbiting golden dizzy stars halo above the head when shaken dizzy!
     if (this.dizzyAmount > 0.08 && !this.privacyMode) {
-      const headPt = this.spinePoint(0.14, breath);
+      const headPt = this.paintedHeadZones()?.head ?? this.spinePoint(0.14, breath);
       const cx = headPt.x + this.faceTurnX * 0.35;
       const cy = headPt.y - 30;
       const fade = Math.min(1, this.dizzyAmount * 1.15);
@@ -5511,8 +5686,8 @@ export class BudingCatEngine {
         ctx.bezierCurveTo(-r * 1.45, -r * 0.1, -r * 1.1, -r * 1.35, 0, -r * 0.45);
         ctx.bezierCurveTo(r * 1.1, -r * 1.35, r * 1.45, -r * 0.1, 0, r * 0.9);
         ctx.closePath();
-        ctx.fillStyle = '#ffcb52';
-        ctx.strokeStyle = '#241f1c';
+        ctx.fillStyle = '#f59cb0';
+        ctx.strokeStyle = '#963f55';
         ctx.lineWidth = 1.9;
         ctx.lineJoin = 'round';
         ctx.fill();
@@ -8399,7 +8574,7 @@ export class BudingCatEngine {
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.translate(b.x, b.y);
-      ctx.rotate(b.rot);
+      if (this.canvas.ownerDocument.documentElement.dataset.uiStyle !== 'native') ctx.rotate(b.rot);
       ctx.scale(scale, scale);
 
       ctx.font = '700 12px "Segoe UI", system-ui, sans-serif';
@@ -8431,30 +8606,51 @@ export class BudingCatEngine {
       ctx.scale(scale, scale);
 
       ctx.font = '700 9.5px "Segoe UI", system-ui, sans-serif';
-      this.paintInputBubble(ctx, 36, 19, b.label);
+      this.paintInputBubble(ctx, 43, 20, b.label, false, true);
 
       ctx.restore();
     }
   }
 
-  private paintInputBubble(ctx: CanvasRenderingContext2D, width: number, height: number, label: string, space = false): void {
+  private paintInputBubble(ctx: CanvasRenderingContext2D, width: number, height: number, label: string,
+    space = false, mouse = false): void {
     const { uiStyle, theme } = this.canvas.ownerDocument.documentElement.dataset;
     const storybook = uiStyle !== 'native';
     const dark = theme === 'dark';
-    const ink = storybook ? (dark ? '#FFE6C5' : '#573625') : (dark ? '#F3F5FA' : '#292D38');
+    const accent = !mouse && /Enter|Ctrl|Shift|Alt|Cmd|Meta|Win|Option|[⌘⌃⇧⌥↵+]/i.test(label);
+    const ink = accent ? '#FFFFFF' : dark ? '#F7EADD' : '#53382D';
     const x = -width / 2, y = -height / 2;
-    if (storybook && !this.chromaKeyBg) {
-      ctx.fillStyle = dark ? '#241813' : '#B8835C';
-      this.roundRect(ctx, x + .7, y + 1.7, width, height, height / 2);
-      ctx.fill();
+    ctx.save();
+    if (!this.chromaKeyBg) {
+      ctx.shadowColor = dark ? '#170F0A66' : '#6D443640';
+      ctx.shadowBlur = storybook ? 4 : 2;
+      ctx.shadowOffsetY = 2;
     }
-    ctx.fillStyle = storybook ? (dark ? '#4B342A' : '#FFF2DC')
-      : dark ? 'rgba(38,42,54,.94)' : 'rgba(249,251,255,.94)';
-    ctx.strokeStyle = storybook ? ink : dark ? '#758095' : '#ABB5C0';
-    ctx.lineWidth = storybook ? 1.6 : 1;
-    this.roundRect(ctx, x, y, width, height, height / 2);
+    ctx.fillStyle = dark ? '#FFF5E8' : '#FFFFFF';
+    this.roundRect(ctx, x - 2, y - 2, width + 4, height + 4, 10);
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = accent ? (storybook ? '#F29A4B' : dark ? '#F0934E' : '#DF7A32')
+      : storybook ? (dark ? '#442F25' : '#FFF1D8') : dark ? '#2A2521' : '#F8F5F0';
+    ctx.strokeStyle = storybook ? (dark ? '#D7AE91' : '#986B52') : dark ? '#E3D2BE' : '#BDAFA3';
+    ctx.lineWidth = 1;
+    if (storybook) ctx.setLineDash([2, 2]);
+    this.roundRect(ctx, x, y, width, height, 9);
     ctx.fill();
     ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (mouse || storybook) {
+      const px = mouse ? x + 8 : width / 2 - 6, py = mouse ? 0 : height / 2 - 5;
+      ctx.fillStyle = mouse ? (dark ? '#F4B3B0' : '#AD5E59') : dark ? '#F4B3B052' : '#E6949440';
+      ctx.beginPath();
+      ctx.ellipse(px, py + 1.1, 2.4, 1.65, 0, 0, Math.PI * 2);
+      for (const dx of [-2.3, 0, 2.3]) {
+        ctx.moveTo(px + dx + .85, py - 1.4);
+        ctx.arc(px + dx, py - (dx === 0 ? 2.2 : 1.4), .85, 0, Math.PI * 2);
+      }
+      ctx.fill();
+    }
     if (space) {
       ctx.strokeStyle = ink;
       ctx.lineWidth = 1.55;
@@ -8467,8 +8663,9 @@ export class BudingCatEngine {
       ctx.fillStyle = ink;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, 0, .2);
+      ctx.fillText(label, mouse ? 4 : 0, .5);
     }
+    ctx.restore();
   }
 
   private drawCustomCatBody(

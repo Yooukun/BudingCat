@@ -13,7 +13,8 @@ export function paintBudingEyes(
     const tilt = eye.tilt ?? 0;
     const lateral = Math.max(-1, Math.min(1, gaze.x)) * (1 - converge) + (index === 0 ? 1 : -1) * converge;
     const vertical = Math.max(-1, Math.min(1, gaze.y)) * (1 - converge) + .4 * converge;
-    const dx = lateral * eye.travel[0], dy = vertical * eye.travel[1];
+    const dx = lateral * (eye.travel[0] * (1 - converge) + Math.max(eye.travel[0], rx * .80) * converge);
+    const dy = vertical * eye.travel[1];
     ctx.save();
     ctx.beginPath();
     ctx.ellipse(x, y, rx, ry, tilt, 0, Math.PI * 2);
@@ -35,7 +36,7 @@ export function paintBudingEyes(
           else ctx.lineTo(px, py);
         }
         ctx.lineCap = 'round';
-        ctx.lineWidth = 1.45;
+        ctx.lineWidth = Math.max(2.1, rx * .23);
         ctx.strokeStyle = '#523627';
         ctx.stroke();
       } else {

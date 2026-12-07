@@ -13,7 +13,7 @@ import { WorkshopEditor, type ViewMode } from './editor';
 import { WorkshopPreview, type Pose } from './preview';
 import { alphaBounds, cleanIslands, clamp, copyRaster, defringe, getColor, hexColor, paintDisk, removeBackground, type PixelPoint, type Raster } from './raster';
 import { guessMasks, safeSkinId, sampleFur, type Part, type RasterLayers } from './rig';
-import { MAX_ZOOM, MIN_ZOOM, clampToArtboard, onArtboard, wheelNavigation, workshopShortcut } from './viewport';
+import { MAX_ZOOM, MIN_ZOOM, clampToArtboard, defaultViewport, onArtboard, panViewport, wheelNavigation, workshopShortcut, zoomViewport } from './viewport';
 import { LAYER_NAMES, toolHints, workshopMarkup, type Tool } from './view';
 import './workshop.css';
 
@@ -29,7 +29,11 @@ const canvas = select<HTMLCanvasElement>('edit-canvas');
 const surface = select('editor-surface');
 const guideKey = 'budingcat-workshop-guide-read';
 const editor = new WorkshopEditor(canvas);
-const preview = new WorkshopPreview(select<HTMLCanvasElement>('preview-canvas'));
+const previewCanvas = select<HTMLCanvasElement>('preview-canvas');
+const previewSurface = select('preview-surface');
+const preview = new WorkshopPreview(previewCanvas);
+let previewViewport = defaultViewport();
+const PREVIEW_MIN_ZOOM = .75;
 const healthRows = ['四个必填图层均有内容', '锚点在画布内，尾骨顺序有效', '左右眼皮毛色均为纯色', '已生成预览图', '单层 3 MiB、ZIP 6 MiB 内'];
 let doc: WorkshopDocument | null = null;
 let layers: RasterLayers | undefined;
@@ -147,9 +151,9 @@ function refresh() {
   }
   document.querySelectorAll<HTMLElement>('[data-tools]').forEach(el => { el.hidden = Number(el.dataset.tools) !== step; });
   button('undo').disabled = !history.undoable || busy;
-  button('undo').textContent = `撤销 (${history.undoCount})`;
+  select('undo-label').textContent = `撤销 (${history.undoCount})`;
   button('redo').disabled = !history.redoable || busy;
-  button('redo').textContent = `重做 (${history.redoCount})`;
+  select('redo-label').textContent = `重做 (${history.redoCount})`;
   select('editor-empty').hidden = !!doc;
   select('brush-controls').hidden = step > 2;
   select('health').hidden = step !== 4;
@@ -635,9 +639,14 @@ root.addEventListener('click', event => {
     chooseTool('lid');
     status(`正在吸取${selectedEye === 0 ? '左眼' : '右眼'}眼皮毛色。`);
   } else if (target.dataset.previewZoom) {
-    const scene = root.querySelector<HTMLElement>('.preview-scene')!;
-    scene.classList.toggle('is-zoomed', target.dataset.previewZoom === '1.5');
-    root.querySelectorAll('[data-preview-zoom]').forEach(el => el.setAttribute('aria-pressed', String(el === target)));
+    const pivot = { x: previewSurface.clientWidth / 2, y: previewSurface.clientHeight / 2 };
+    const command = target.dataset.previewZoom;
+    if (command === 'reset') previewViewport = defaultViewport();
+    else {
+      const scale = command === 'actual' ? 1 : previewViewport.scale * (command === 'in' ? 1.2 : 1 / 1.2);
+      previewViewport = zoomViewport(previewViewport, scale, pivot, PREVIEW_MIN_ZOOM);
+    }
+    drawPreviewViewport();
   }
   else if (target.dataset.pose) {
     pose = target.dataset.pose as Pose; void preview.play(pose); refresh();
@@ -761,6 +770,81 @@ async function listenForNativeDrops() {
     else unlistenDrag = stop;
   } catch (error) { if (!disposed) status(`未能启用系统拖放：${error}`, true); }
 }
+
+function drawPreviewViewport() {
+  const { scale, offset } = previewViewport;
+  previewCanvas.style.transform = `translate(${offset.x}px, ${offset.y}px) scale(${scale})`;
+  select('preview-scale').textContent = `${Math.round(scale * 100)}%`;
+}
+function previewPoint(event: Pick<MouseEvent, 'clientX' | 'clientY'>): PixelPoint {
+  const rect = previewSurface.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+function zoomPreview(factor: number, at: PixelPoint) {
+  previewViewport = zoomViewport(previewViewport, previewViewport.scale * factor, at, PREVIEW_MIN_ZOOM);
+  drawPreviewViewport();
+}
+const previewPointers = new Map<number, PixelPoint>();
+previewSurface.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || previewPointers.size >= 2) return;
+  previewPointers.set(event.pointerId, previewPoint(event));
+  previewSurface.setPointerCapture(event.pointerId);
+  previewSurface.classList.add('grabbing');
+});
+previewSurface.addEventListener('pointermove', event => {
+  const from = previewPointers.get(event.pointerId);
+  if (!from) return;
+  const to = previewPoint(event);
+  if (previewPointers.size === 2) {
+    const other = [...previewPointers.entries()].find(([id]) => id !== event.pointerId)![1];
+    const previousDistance = Math.hypot(from.x - other.x, from.y - other.y);
+    const nextDistance = Math.hypot(to.x - other.x, to.y - other.y);
+    const start = { x: (from.x + other.x) / 2, y: (from.y + other.y) / 2 };
+    const end = { x: (to.x + other.x) / 2, y: (to.y + other.y) / 2 };
+    if (previousDistance > 0) previewViewport = zoomViewport(
+      previewViewport, previewViewport.scale * nextDistance / previousDistance, start, PREVIEW_MIN_ZOOM,
+    );
+    previewViewport = panViewport(previewViewport, start, end);
+  } else {
+    previewViewport = panViewport(previewViewport, from, to);
+  }
+  previewPointers.set(event.pointerId, to);
+  drawPreviewViewport();
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+  previewSurface.addEventListener(type, event => {
+    previewPointers.delete(event.pointerId);
+    if (!previewPointers.size) previewSurface.classList.remove('grabbing');
+  });
+}
+let previewPinch: number | undefined;
+previewSurface.addEventListener('wheel', event => {
+  event.preventDefault();
+  if (previewPinch !== undefined) return;
+  const nav = wheelNavigation(event, previewSurface.clientHeight);
+  if (nav.zoom !== undefined) zoomPreview(nav.zoom, previewPoint(event));
+  else {
+    previewViewport = panViewport(previewViewport, { x: 0, y: 0 }, { x: nav.dx, y: nav.dy });
+    drawPreviewViewport();
+  }
+}, { passive: false });
+previewSurface.addEventListener('gesturestart', event => { event.preventDefault(); previewPinch = 1; });
+previewSurface.addEventListener('gesturechange', event => {
+  event.preventDefault();
+  const gesture = event as MouseEvent & { scale: number };
+  if (previewPinch !== undefined && gesture.scale > 0) {
+    zoomPreview(gesture.scale / previewPinch, previewPoint(gesture));
+    previewPinch = gesture.scale;
+  }
+});
+previewSurface.addEventListener('gestureend', () => { previewPinch = undefined; });
+previewSurface.addEventListener('keydown', event => {
+  if (!event.metaKey && !event.ctrlKey || event.key !== '0') return;
+  event.preventDefault();
+  event.stopPropagation();
+  previewViewport = defaultViewport();
+  drawPreviewViewport();
+});
 
 canvas.addEventListener('pointerdown', startStroke);
 canvas.addEventListener('pointermove', changeStroke);

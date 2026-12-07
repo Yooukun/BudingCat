@@ -6,7 +6,7 @@ export const STEPS = ['导入与去底', '拆件与修补', '试演与微调', '
 export const LAYER_NAMES = { torso: '躯干', leftArm: '左前臂', rightArm: '右前臂', tail: '尾巴' } as const;
 export const TOOL_NAMES = {
   anchor: '移动锚点', magic: '背景魔棒', erase: '擦除背景', restore: '恢复原图',
-  addMask: '增加遮罩', eraseMask: '擦除遮罩', stamp: '仿制图章', blend: '柔边融合', lid: '眼皮吸管', hand: '抓手',
+  addMask: '增加遮罩', eraseMask: '擦除遮罩', stamp: '仿制图章', blend: '接缝抹匀', lid: '眼皮吸管', hand: '抓手',
 } as const;
 export type Tool = keyof typeof TOOL_NAMES;
 export const toolHints: Record<Tool, string> = {
@@ -17,13 +17,30 @@ export const toolHints: Record<Tool, string> = {
   addMask: '为选中的前臂或尾巴添加遮罩。松手后更新提取结果。',
   eraseMask: '从选中的部件遮罩中擦除像素，躯干会保留这部分。',
   stamp: '按住 Alt / Option 点取毛纹，然后用柔边笔刷涂在待修补的胸腹。',
-  blend: '沿胸腹接缝轻刷，融合邻近毛纹。',
+  blend: '无需吸色，沿胸腹补丁接缝轻刷即可把毛色揉匀。',
   lid: '点取所选眼睛附近的一小块纯毛色。',
   hand: '按住左键拖动画布，继续编辑时可切回其他工具。',
 };
 const stepNotes = ['读入图片或皮肤包', '编辑部件遮罩和锚点', '检查爪位与表情', '预检格式并保存'];
+const toolPaths: Record<string, string> = {
+  undo: 'M7 4 3 8l4 4M3 8h9a5 5 0 0 1 0 10h-2',
+  redo: 'm13 4 4 4-4 4m4-4H8a5 5 0 0 0 0 10h2',
+  magic: 'm4 17 9-9 3 3-9 9ZM11 10l3 3m2-11v4m-2-2h4M5 3v4M3 5h4',
+  erase: 'm3 12 7-8a2 2 0 0 1 3 0l5 4a2 2 0 0 1 0 3l-7 7H7Zm3-3 8 7m-3 2h7',
+  restore: 'm7 13 8-10 3 3-9 9m-2-2c-3 0-2 4-5 4 3 2 8 0 7-2',
+  background: 'M2 7V3h4m8 0h4v4m0 6v4h-4m-8 0H2v-4m4 1 3-4 2 2 2-3 2 5',
+  islands: 'M5 16 16 5m0 0 2 2m-8 2-6-6m0 3V3h3m8 10v4m-2-2h4M7 15l-3 3',
+  defringe: 'M4 5h12v10H4zm3 7 3-5 3 5M2 2l16 16',
+  anchor: 'M10 2v16M2 10h16M7 5l3-3 3 3M7 15l3 3 3-3M5 7l-3 3 3 3m10-6 3 3-3 3',
+  addMask: 'M7 3H3v4m10-4h4v4m0 6v4h-4m-6 0H3v-4m4-3h6m-3-3v6',
+  eraseMask: 'M7 3H3v4m10-4h4v4m0 6v4h-4m-6 0H3v-4m4-3h6',
+  stamp: 'M4 15h12v3H4zm1 0v-3c0-1 2-2 3-2V5a2 2 0 1 1 4 0v5c1 0 3 1 3 2v3',
+  blend: 'M3 7c2-4 4-4 7 0s5 4 7 0M3 13c2-4 4-4 7 0s5 4 7 0',
+  hand: 'M6 11V6a1 1 0 0 1 2 0v3-5a1 1 0 0 1 2 0v5-4a1 1 0 0 1 2 0v4-2a1 1 0 0 1 2 0v7a4 4 0 0 1-4 4H8l-4-5a1.5 1.5 0 0 1 2-2Z',
+};
+const toolIcon = (name: string) => `<svg class="tool-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${toolPaths[name]}"/></svg>`;
 const buttons = (rows: object, attr: string) => Object.entries(rows).map(([key, label]) =>
-  `<button type="button" data-${attr}="${key}" ${attr === 'pose' && key === 'handover' ? 'data-i18n="menu.handover"' : ''} aria-pressed="false">${label}</button>`).join('');
+  `<button type="button" data-${attr}="${key}" ${attr === 'pose' && key === 'handover' ? 'data-i18n="menu.handover"' : ''} aria-pressed="false">${attr === 'tool' && toolPaths[key] ? toolIcon(key) : ''}${label}</button>`).join('');
 const range = (id: string, label: string, min: number, max: number, value: number, step = 1) =>
   `<label class="range"><span>${label}<output for="${id}">${value}</output></span><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
 
@@ -41,8 +58,8 @@ export function workshopMarkup() { return `
   <div class="header-actions">
     <button type="button" id="help-toggle" aria-expanded="false" aria-controls="workshop-guide">? 操作指引</button>
     <button type="button" id="always-on-top" aria-pressed="false">📌 置顶</button>
-    <button type="button" id="undo" title="Cmd/Ctrl+Z" disabled>撤销 (0)</button>
-    <button type="button" id="redo" title="Cmd/Ctrl+Shift+Z 或 Ctrl+Y" disabled>重做 (0)</button>
+    <button type="button" id="undo" title="Cmd/Ctrl+Z" disabled>${toolIcon('undo')}<span id="undo-label">撤销 (0)</span></button>
+    <button type="button" id="redo" title="Cmd/Ctrl+Shift+Z 或 Ctrl+Y" disabled>${toolIcon('redo')}<span id="redo-label">重做 (0)</span></button>
     <label class="select-label">风格<select id="ui-style"><option value="storybook">绘本手绘</option><option value="native">极简原生</option></select></label>
     <button type="button" id="ui-mode" aria-pressed="false">夜间模式</button>
   </div>
@@ -59,7 +76,7 @@ export function workshopMarkup() { return `
       <input id="source-file" type="file" accept=".png,.jpg,.jpeg,.webp,.budingcat,image/png,image/jpeg,image/webp,application/zip" hidden>
       <div class="tool-grid">${buttons({ magic: '背景魔棒', erase: '橡皮擦', restore: '恢复笔刷' },'tool')}</div>
       ${range('tolerance','去底容差',4,92,30)}
-      <div class="tool-grid"><button type="button" id="auto-background">边缘去底</button><button type="button" id="clean-islands">清理杂点</button><button type="button" id="defringe">去除白边</button></div>
+      <div class="tool-grid"><button type="button" id="auto-background">${toolIcon('background')}边缘去底</button><button type="button" id="clean-islands">${toolIcon('islands')}清理杂点</button><button type="button" id="defringe">${toolIcon('defringe')}去除白边</button></div>
       <details><summary>画布对齐</summary>
         ${range('fit-scale','尺寸',60,135,100)}
         ${range('fit-x','水平偏移',-75,75,0)}
@@ -69,7 +86,7 @@ export function workshopMarkup() { return `
     <section class="panel toolbox" data-tools="2" hidden>
       <h2>拆件与修补工具</h2>
       <button type="button" class="primary wide" id="auto-split">自动初拆与补底</button>
-      <div class="tool-grid">${buttons({ anchor: '移动锚点', addMask: '增加遮罩', eraseMask: '擦除遮罩', stamp: '仿制图章', blend: '柔边融合' }, 'tool')}</div>
+      <div class="tool-grid">${buttons({ anchor: '移动锚点', addMask: '增加遮罩', eraseMask: '擦除遮罩', stamp: '仿制图章', blend: '接缝抹匀' }, 'tool')}</div>
       <label class="field">编辑部件<select id="part"><option value="leftArm">左臂</option><option value="rightArm">右臂</option><option value="tail">尾巴</option></select></label>
       <div class="checks"><label><input id="generic-paws" type="checkbox">自动吸色通用前爪</label><label><input id="generic-tail" type="checkbox">自动吸色通用尾巴</label></div>
       ${eyes()}
@@ -90,7 +107,7 @@ export function workshopMarkup() { return `
     </section>
     <section class="panel toolbox brush" id="brush-controls">
       <h2>笔刷设置</h2>
-      ${range('brush-size','笔刷直径',1,48,8)}
+      ${range('brush-size','笔刷直径',1,80,20)}
       ${range('brush-feather','柔边',5,100,30)}
     </section>
   </aside>
@@ -101,7 +118,7 @@ export function workshopMarkup() { return `
     <div class="canvas-toolbar">
       <div class="segmented" aria-label="画布缩放">
         <button id="zoom-out" type="button" aria-label="缩小画布">−</button><output id="zoom-value" aria-label="缩放比例">100%</output>
-        <button id="zoom-in" type="button" aria-label="放大画布">+</button><button id="zoom-reset" type="button" title="Cmd/Ctrl+0">复位视图</button><button type="button" data-tool="hand" aria-pressed="false" title="H">抓手 (H)</button>
+        <button id="zoom-in" type="button" aria-label="放大画布">+</button><button id="zoom-reset" type="button" title="Cmd/Ctrl+0">复位视图</button><button type="button" data-tool="hand" aria-pressed="false" title="H">${toolIcon('hand')}抓手 (H)</button>
       </div>
       <div class="segmented" aria-label="单层 PNG 文件">
         <select id="core-layer" aria-label="核心图层">${Object.entries(LAYER_NAMES).map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}</select>
@@ -132,8 +149,13 @@ export function workshopMarkup() { return `
   </section>
   <aside class="preview-column" aria-label="实时试演">
     <div class="column-head"><div><h2>实时试演</h2><small id="preview-status">使用与桌面相同的渲染引擎</small></div>
-      <div class="segmented" aria-label="试演缩放"><button type="button" data-preview-zoom="1" aria-pressed="true">1×</button><button type="button" data-preview-zoom="1.5" aria-pressed="false">1.5×</button></div></div>
-    <div class="preview-scene"><canvas id="preview-canvas" aria-label="实时猫咪动作试演舞台"></canvas></div>
+      <div class="segmented" aria-label="试演缩放">
+        <button type="button" data-preview-zoom="out" aria-label="缩小试演">−</button>
+        <button type="button" data-preview-zoom="actual" id="preview-scale" aria-label="缩放到原始大小">100%</button>
+        <button type="button" data-preview-zoom="in" aria-label="放大试演">+</button>
+        <button type="button" data-preview-zoom="reset">复位</button>
+      </div></div>
+    <div class="preview-scene" id="preview-surface" tabindex="0" aria-label="拖动平移试演，捏合或 Ctrl/Cmd+滚轮缩放"><canvas id="preview-canvas" aria-label="实时猫咪动作试演舞台"></canvas></div>
     <section class="panel motions"><h2>逐姿势体检</h2><div class="pose-grid">${buttons({ ...POSES, handover: t('menu.handover') }, 'pose')}</div>
       <details><summary>表情与眨眼</summary><div class="pose-grid">${buttons(EXPRESSIONS, 'pose')}</div></details>
     </section>

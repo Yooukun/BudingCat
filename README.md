@@ -1,48 +1,70 @@
-# BudingCat
+<div align="center">
+  <img src="src-tauri/icons/128x128.png" alt="BudingCat 应用图标" width="96">
+  <h1>BudingCat</h1>
+  <p><strong>一只陪你敲键盘的小猫。</strong><br>A little cat to keep you company at your desk.</p>
+  <p>
+    <a href="https://github.com/Yooukun/BudingCat/releases/tag/v0.2.0"><img alt="v0.2.0" src="https://img.shields.io/badge/版本-0.2.0-c87039"></a>
+    <img alt="macOS Apple 芯片" src="https://img.shields.io/badge/macOS-Apple%20Silicon-54504b">
+    <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-54504b">
+    <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-63815e"></a>
+  </p>
+</div>
 
-*A lightweight 2D desktop cat for macOS and Windows.*
+![BudingCat 小屋与猫咪装扮](docs/images/budingcat-house.webp)
 
-布丁、蛋卷、蛋仔会坐在你的桌面上，陪你敲键盘、玩手柄，也会在 AI 完成任务时眯眼庆祝。BudingCat 使用统一的 2D 分层角色引擎，支持 **macOS Apple 芯片**和 **Windows x64**。
+## 和猫咪一起上桌
 
-![BudingCat 小屋，展示猫窝互动、外设装扮、联动与系统设置](docs/images/budingcat-house.webp)
+- **布丁、蛋卷和蛋仔**会跟着你的键鼠动作。来回摸摸头会听见呼噜，轻戳鼻尖会看到斗鸡眼，尾巴被戳会缩一下。打满 500 字就能攒一根猫条。想换个搭子时，两只猫会自己来交班。
+- **把桌面布置成喜欢的样子。** 绘本手绘和极简原生都支持自动日夜。可以换键盘、鼠标、触控板、数位板、手柄、耳机和猫牌，也可以指定让猫咪用尾巴拍哪些键。
+- **皮肤 DIY 工坊**能把自家猫咪请上桌面。导入照片、去掉背景、调整部件，再挑几个动作试演。满意后可以立即上桌，也可以导出 `.budingcat` 分享给朋友。
+- **让 AI 编程搭子报个信。** 在「AI & 直播」里复制 MCP 配置或同步任务 Hook。工作、思考、等待、完成和出错时，猫咪会用彩色气泡和表情提醒你。直播时可把透明背景的猫咪添加到 OBS。
+- **听得见的小动作。** 键鼠和呼噜音效可以单独开关。想安静工作时，点小屋顶部的静音按钮即可。
 
-## 小屋里有什么
+![皮肤 DIY 工坊，可调整部件并实时试演](docs/images/diy-workshop.webp)
 
-- **三只原创猫咪**。在 600×540 的「BudingCat 小屋」里换班、投喂和设置桌宠。五个常用页面无需滚动即可浏览。默认是暖色绘本风，也可以切换清爽原生风和自动日夜主题。
-- **打字攒猫条**。每累计 500 个有效输入字符会得到一根猫条。输入内容不被用于攒猫条记录。来回摸头会让猫咪露出弯月笑眼，还能听见渐起渐落的呼噜。
-- **外设随心搭配**。键盘有奶油布丁、露营款和 MacBook，鼠标有樱花粉和 BC 竞技白黑，手柄有 XBE 和 DSE。也支持触控板、数位板、耳机和 `desk-skins/` 外设皮肤扩展。
-- **AI 状态与直播**。通过本机 MCP 或 Hook 接收任务事件，默认端口为 `27431`。自绘 SVG 气泡显示工作、思考、等待、完成或错误，猫咪也会随状态改变动作。OBS 浏览器源默认端口为 `27432`，可使用透明背景。
-
-![AI 状态对照，展示日间绘本与夜间原生的语义彩色气泡](docs/images/agent-status.webp)
-
-## 做一只自己的猫
-
-打开「皮肤 DIY 工坊」，按四步完成 **导入和去底、拆分图层、试演校准、导出**。滚轮缩放和抓手平移支持近距离修边。高对比遮罩让肩线、尾根和爪形更容易看清，左右眼皮可分别吸取毛色。单层 PNG 可导出到绘图软件精修再替换。最后一键导出 [`.budingcat` v2 皮肤包](docs/budingcat-v2.md)，也可以直接导入桌面试演。
-
-![皮肤 DIY 工坊，显示遮罩、锚点与实时动作预览](docs/images/diy-workshop.webp)
+![绘本与原生风格下的 AI 状态气泡](docs/images/agent-status.webp)
 
 ## 下载与安装
 
-在 [Releases](https://github.com/Yooukun/BudingCat/releases) 获取对应的正式包。仓库处于私有阶段时，需使用有访问权限的 GitHub 账户登录。
+从 [GitHub Releases](https://github.com/Yooukun/BudingCat/releases) 下载适合你电脑的文件。
 
-- **macOS Apple 芯片**。解压 `BudingCat-0.2.0-macOS-arm64.zip`，将 `BudingCat.app` 拖到「应用程序」。要让桌宠跟随键鼠，请在「系统设置 → 隐私与安全性」中为 BudingCat 开启辅助功能和输入监控，再重新启动应用。小屋里的输入监控诊断可以查看权限状态。
-- **Windows x64**。运行 `BudingCat_0.2.0_x64-setup.exe`，按安装向导操作。需要 WebView2 Runtime。如果游戏以管理员权限运行且桌宠接收不到输入，可从「系统设置」使用「以管理员身份重启」。
-- **检查更新**。「系统设置」底部可手动检查并打开 Release 下载页。应用启动后也会静默查询一次。仓库私有或网络不可用时，应用会等待下次检查，无需输入 GitHub 凭据。
+### macOS（Apple 芯片）
 
-## 从源码开发
+解压 `BudingCat-0.2.0-macOS-arm64.zip`，把 BudingCat 拖到「应用程序」并打开。首次使用需要两项权限。
 
-准备 Node.js 22、Rust stable 和 Tauri 2 对应平台的原生构建工具。
+1. 打开「系统设置 → 隐私与安全性 → 辅助功能」，允许 BudingCat。
+2. 回到「隐私与安全性 → 输入监控」，允许 BudingCat，然后退出并重新打开应用。
+
+可以在小屋的「系统设置」查看输入监控状态。
+
+### Windows（x64）
+
+运行 `BudingCat_0.2.0_x64-setup.exe`，按安装向导完成安装。如果以管理员权限运行的游戏里猫咪收不到键鼠输入，可以从小屋的「系统设置」选择「以管理员身份重启」。
+
+## 互动与快捷键
+
+| 操作 | 猫咪会做什么 |
+| --- | --- |
+| 在头顶来回移动鼠标 | 眯起眼睛，发出呼噜声 |
+| 点一下鼻尖 | 斗鸡眼，然后打个小喷嚏 |
+| 点一下尾巴 | 缩尾巴，转头看你 |
+| 按住猫身拖动 | 拎起后颈，也能移动桌宠的位置 |
+| 启用鼠标穿透后，按住 `Alt`（Mac 为 `⌥`） | 临时恢复与猫咪的互动 |
+| `⌥⇧1`–`⌥⇧6` 或 `Alt+Shift+1`–`Alt+Shift+6` | 按顺序触发开心、生气、戳鼻、爱心、晃晕和瞌睡 |
+| 在小屋的「猫窝互动」选择「喂一根」 | 把猫条移到嘴边，长按挤出肉泥。右键或 `Esc` 退出 |
+
+## 从源码构建
+
+准备 Node.js、Rust stable 和对应平台的 [Tauri 构建环境](https://v2.tauri.app/start/prerequisites/)。
 
 ```sh
 npm ci
 npm run tauri:dev
-npm run build
-node --test scripts/test-*.mjs
-cargo test --locked --manifest-path src-tauri/Cargo.toml
+npm run tauri:build
 ```
 
-使用 `npm run tauri:build:mac` 在 Apple Silicon Mac 上生成固定身份签名包。签名时参照[公开签名要求](scripts/macos-signing.requirement)。在 Windows 上使用 `npm run tauri:build -- --bundles nsis -- --locked` 构建安装包。
+## 开源协议与致谢
 
-## 版权与致谢
+Copyright (c) 2026 XANDER NG
 
-Copyright (c) 2026 XANDER NG。BudingCat 按 [MIT License](LICENSE) 开源，感谢上游 **KuroCat** 及其贡献者。原项目的 MIT 许可声明保留在许可证中。第三方代码和音频来源见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+BudingCat 采用 [MIT 许可证](LICENSE)。感谢上游 **KuroCat** 及其贡献者，让这只小猫有了起点。许可证保留了上游 MIT 声明，第三方代码和音频来源见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

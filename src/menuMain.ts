@@ -1,3 +1,4 @@
+import { DEFAULT_TAIL_KEY_IDS, type TailKeyMode } from './tailKeyTypes';
 import { encodeBase64, SKIN_ARCHIVE_LIMIT } from './workshop/archive';
 import { deskSkinRegistry, macbookIsSilver, selectedPointer, type DeskDevice, type DeskSkinSlot, type DeskSkins, type PointerDevice } from './deskSkins';
 import { agentIcon, emotionIcon } from './uiIcons';
@@ -63,6 +64,8 @@ interface AppSettings extends TreatRewardSettings {
   whiteKeyboard?: boolean;
   deskSkins?: DeskSkins;
   keyboardOrientation: KeyboardOrientation;
+  tailKeyMode: TailKeyMode;
+  tailKeyIds: string[];
   privacyPasswordGuard: boolean;
   obsEnabled: boolean;
   obsPort: number;
@@ -214,6 +217,8 @@ let settings: AppSettings = {
   trackpadEnabled: false,
   whiteKeyboard: false,
   keyboardOrientation: 'cat',
+  tailKeyMode: 'smart',
+  tailKeyIds: [...DEFAULT_TAIL_KEY_IDS],
   privacyPasswordGuard: true,
   obsEnabled: false,
   obsPort: 27432,
@@ -1115,6 +1120,16 @@ function syncUI(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-kborient]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.kborient === kbOrient);
   });
+  const tailMode = settings.tailKeyMode ?? 'smart';
+  document.querySelectorAll<HTMLButtonElement>('[data-tailmode]').forEach(btn => {
+    const active = btn.dataset.tailmode === tailMode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  const tailPicker = document.getElementById('btn-pick-tail') as HTMLButtonElement;
+  tailPicker.hidden = tailMode !== 'custom';
+  document.getElementById('tail-keys-count')!.textContent =
+    t('menu.tail_keys_count', { count: (settings.tailKeyIds ?? DEFAULT_TAIL_KEY_IDS).length });
 
   const fpsCap = settings.fpsCap === 30 ? '30' : settings.fpsCap === 60 ? '60' : '0';
   document.querySelectorAll<HTMLButtonElement>('[data-fpscap]').forEach((btn) => {
@@ -1448,7 +1463,7 @@ async function bootstrap(): Promise<void> {
     }
 
     const target = (e.target as HTMLElement).closest<HTMLElement>(
-      '[data-action], [data-emotion], [data-treatflavor], [data-breed], [data-collar], [data-tagmat], [data-tagshape], [data-headphonemode], [data-tabletmode], [data-gamepadmode], [data-eyegazemode], [data-hoverfade], [data-kblayout], [data-kborient], [data-pointer], [data-finish], [data-fpscap], [data-livechroma]',
+      '[data-action], [data-emotion], [data-treatflavor], [data-breed], [data-collar], [data-tagmat], [data-tagshape], [data-headphonemode], [data-tabletmode], [data-gamepadmode], [data-eyegazemode], [data-hoverfade], [data-kblayout], [data-kborient], [data-tailmode], [data-pointer], [data-finish], [data-fpscap], [data-livechroma]',
     );
     if (!target) return;
 
@@ -1559,6 +1574,12 @@ async function bootstrap(): Promise<void> {
       const kbLayoutAttr = target.dataset.kblayout;
       if (isKeyboardLayoutId(kbLayoutAttr)) {
         void applySettingsPatch({ keyboardLayout: kbLayoutAttr });
+        return;
+      }
+
+      const tailMode = target.dataset.tailmode;
+      if (tailMode === 'smart' || tailMode === 'custom' || tailMode === 'edge' || tailMode === 'off') {
+        void applySettingsPatch({ tailKeyMode: tailMode });
         return;
       }
 
@@ -1752,6 +1773,9 @@ async function bootstrap(): Promise<void> {
           break;
         case 'desktop-shortcut':
           void createDesktopShortcut();
+          break;
+        case 'open-tail-picker':
+          void invoke('open_tail_picker_from_menu');
           break;
         case 'reset-pos':
           void invoke('reset_position');

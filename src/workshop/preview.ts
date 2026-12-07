@@ -7,11 +7,11 @@ import { asSkinData } from './document';
 
 export const POSES = {
   idle: '待机', typing: '65键双手', mouse: '108键鼠标', trackpad: '触控板', tablet: '数位板',
-  gamepad: '平放手柄', headset: '戴耳机', handover: '猫咪换班',
+  gamepad: '平放手柄', headset: '戴耳机', tail: '尾巴拍键', handover: '猫咪换班',
 } as const;
 
 export const EXPRESSIONS = {
-  blink: '眨眼', happy: '开心', angry: '生气', curious: '好奇', boop: '碰鼻', dizzy: '晕眩',
+  blink: '眨眼', happy: '开心', angry: '生气', chin: '爱心', boop: '戳鼻', dizzy: '晃晕',
   sleep: '瞌睡', scruff: '拎后颈',
 } as const;
 export type Pose = keyof typeof POSES | keyof typeof EXPRESSIONS;
@@ -57,7 +57,8 @@ export class WorkshopPreview {
     this.timers.clear();
     const pet = this.engine;
     pet.finishHandover();
-    pet.onKeyUp(0x41); pet.onKeyUp(0x4c); pet.onKeyUp(0x0d);
+    pet.onKeyUp(0x41); pet.onKeyUp(0x4c); pet.onKeyUp(0x0d); pet.onKeyUp(0x27);
+    pet.setTailKeyConfig('off', []);
     pet.onTrackpad([]);
     pet.onMouseUp('left');
     pet.setTabletActive(false);
@@ -101,11 +102,22 @@ export class WorkshopPreview {
         pet.onMouseDown('left', { id: 1, x: .47, y: .58 }); break;
       case 'gamepad': pet.setGamepadActive(true);
         pet.onGamepadState({ active: true, lx: .66, ly: .18, rx: -.47, ry: .33, lt: 0, rt: 0, buttons: 0x1000 }); break;
+      case 'tail': {
+        pet.setKeyboardConfig('108', 'cat', true);
+        pet.setTailKeyConfig('custom', ['enter', 'right']);
+        const tap = (vk: number) => {
+          pet.onKeyDown(vk, false);
+          this.later(140, () => pet.onKeyUp(vk));
+          this.later(920, () => tap(vk === 0x0d ? 0x27 : 0x0d));
+        };
+        tap(0x0d);
+        break;
+      }
       case 'headset': pet.setHeadphones(true); break;
       case 'blink': pet.triggerBlinkDemo(); break;
       case 'happy': pet.triggerHappyDemo(); break;
       case 'angry': pet.triggerCrossDemo(); break;
-      case 'curious': pet.triggerCuriousDemo(); break;
+      case 'chin': pet.triggerChinScratchDemo(); break;
       case 'boop': pet.triggerBoopDemo(); break;
       case 'dizzy': pet.triggerDizzyDemo(); break;
       case 'sleep': pet.triggerSleepDemo(); break;

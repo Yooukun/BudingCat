@@ -61,26 +61,30 @@ export class BudingTail {
     const root = this.art.root;
     const tip = this.rest[this.tip];
     const amount = Math.min(1, reach?.amount ?? 0);
+    const target = reach?.target;
+    const reachX = (target?.x ?? root.x) - root.x;
+    const base = root;
+    // Leave the hip with a steep, gentle tangent; the middle of the tail can cross the body.
+    const elbow = { x: root.x + 42 + Math.max(-14, Math.min(17, reachX * .10)),
+      y: root.y - (reach?.cue === 'thump' ? 54 : 48) };
+    const approach = Math.max(-27, Math.min(57, (root.x + 42 - (target?.x ?? root.x)) * .47));
+    const beforeTip = { x: (target?.x ?? root.x) + approach,
+      y: (target?.y ?? root.y) - Math.max(9, Math.min(23, Math.abs(approach) * .34)) };
     return this.rest.map((point, i) => {
       const t = Math.max(0, (root.y - point.y) / Math.max(1, root.y - tip.y));
       const flex = t ** 1.65 * sway * (1 - amount);
-      if (!reach || amount === 0) return { x: point.x + flex, y: point.y + flex * .08 };
+      if (!target || amount === 0) return { x: point.x + flex, y: point.y + flex * .08 };
 
-      const { target } = reach;
+      if (point.y >= root.y) return point;
       const extension = Math.min(t, 1);
       const u = 1 - extension;
-      const base = { x: root.x - 15, y: root.y - 12 };
-      const elbow = { x: root.x + 67, y: root.y - (reach.cue === 'thump' ? 56 : 34) };
-      const approach = Math.max(-24, Math.min(63, (root.x + 43 - target.x) * .58));
-      const approachY = Math.max(-17, Math.min(9, approach * .7 - 2));
-      const beforeTip = { x: target.x + approach, y: target.y + approachY };
       const bendX = base.x * u ** 3 + 3 * elbow.x * extension * u ** 2
         + 3 * beforeTip.x * extension ** 2 * u + target.x * extension ** 3;
       const bendY = base.y * u ** 3 + 3 * elbow.y * extension * u ** 2
         + 3 * beforeTip.y * extension ** 2 * u + target.y * extension ** 3;
       const capLength = i < this.tip ? (t - 1) * (root.y - tip.y) * .75 : 0;
       const capNorm = Math.max(1, Math.hypot(target.x - beforeTip.x, target.y - beforeTip.y));
-      const swingOut = Math.sin(Math.PI * amount) * extension ** 1.4 * 32;
+      const swingOut = Math.sin(Math.PI * amount) * extension ** 2 * 22;
       return {
         x: point.x + (bendX + capLength * (target.x - beforeTip.x) / capNorm - point.x) * amount + flex + swingOut,
         y: point.y + (bendY + capLength * (target.y - beforeTip.y) / capNorm - point.y) * amount + flex * .08,

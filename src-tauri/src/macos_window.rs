@@ -1,19 +1,20 @@
+use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{OnceLock, RwLock};
 use std::time::Duration;
 
 use block2::RcBlock;
-use objc2::MainThreadMarker;
+use objc2::{rc::Retained, AnyThread, MainThreadMarker};
 use objc2_app_kit::{
-    NSApplication, NSApplicationDidChangeScreenParametersNotification, NSEvent,
+    NSApplication, NSApplicationDidChangeScreenParametersNotification, NSCursor, NSEvent, NSImage,
     NSFloatingWindowLevel, NSModalPanelWindowLevel, NSNormalWindowLevel, NSScreen,
     NSStatusWindowLevel, NSWindow, NSWindowCollectionBehavior as Behavior, NSWorkspace,
     NSWorkspaceDidWakeNotification, NSWorkspaceSessionDidBecomeActiveNotification,
 };
 use objc2_core_foundation::{CFRetained, CFUUID};
 use objc2_foundation::{
-    NSNotification, NSNotificationCenter, NSNumber, NSOperationQueue, NSPoint, NSRect, NSSize,
+    NSData, NSNotification, NSNotificationCenter, NSNumber, NSOperationQueue, NSPoint, NSRect, NSSize,
     NSString,
 };
 use tauri::menu::{CheckMenuItem, Submenu};
@@ -78,6 +79,63 @@ fn with_native_window<T>(
     // Tauri owns the NSWindow, and the reference stays on the main thread for this call.
     let native = unsafe { native.as_ref()? };
     Some(action(mtm, native))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PetCursor {
+    Inactive,
+    Petting,
+    Dragging,
+}
+
+thread_local! {
+    static PETTING_CURSOR: Option<Retained<NSCursor>> = {
+        let data = NSData::with_bytes(include_bytes!("../icons/pet-hand@2x.png"));
+        NSImage::initWithData(NSImage::alloc(), &data).map(|image| {
+            image.setSize(NSSize::new(26.0, 26.0));
+            NSCursor::initWithImage_hotSpot(NSCursor::alloc(), &image, NSPoint::new(12.0, 12.0))
+        })
+    };
+    static OWNED_CURSOR: RefCell<Option<Retained<NSCursor>>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn set_pet_cursor(app: &AppHandle, cursor: PetCursor) {
+    let _ = app.run_on_main_thread(move || {
+        // AppKit's window-at-point query can omit a nonactivating accessory panel.
+        // Reuse the Quartz ordering check already used for native pet drags.
+        if cursor == PetCursor::Petting
+            && !crate::input_hook::macos_hook::cursor_pos_points()
+                .is_some_and(|(x, y)| point_belongs_to_pet(x, y))
+        {
+            restore_pet_cursor();
+            return;
+        }
+        let next = match cursor {
+            PetCursor::Inactive => {
+                restore_pet_cursor();
+                return;
+            }
+            PetCursor::Petting => PETTING_CURSOR.with(Clone::clone),
+            PetCursor::Dragging => Some(NSCursor::closedHandCursor()),
+        };
+        if let Some(next) = next {
+            next.set();
+            OWNED_CURSOR.with(|current| current.replace(Some(next)));
+        }
+    });
+}
+
+fn restore_pet_cursor() {
+    let owned = OWNED_CURSOR.with(|current| current.take());
+    if let Some(owned) = owned {
+        // Do not overwrite a cursor supplied by whichever app now owns the mouse.
+        if NSCursor::currentSystemCursor().is_some_and(|current| {
+            current == owned || (current.hotSpot() == owned.hotSpot()
+                && current.image().size() == owned.image().size())
+        }) {
+            NSCursor::arrowCursor().set();
+        }
+    }
 }
 
 fn run_on_main_sync<T: Send + 'static>(

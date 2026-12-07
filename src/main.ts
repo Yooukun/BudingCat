@@ -378,6 +378,7 @@ function renderTreatHud(st: TreatStatusSnapshot): void {
     if (!treatHudPillEl.classList.contains('hidden')) {
       treatHudPillEl.classList.add('hidden');
       syncWin7OverlayFn?.(false);
+      scheduleAgentBubbleLayout();
     }
     return;
   }
@@ -392,20 +393,21 @@ function renderTreatHud(st: TreatStatusSnapshot): void {
     treatHudBarFillEl.style.background = `linear-gradient(90deg, ${spec.tubePrimary}, ${spec.pureeColor})`;
   }
   if (treatHudTextEl) {
-    const compact = window.innerWidth < 250;
     if (st.phase === 'licking') {
-      treatHudTextEl.textContent = compact ? `😋 ${pct}%` : t('toast.treat_hint_licking', { pct });
+      treatHudTextEl.textContent = t('toast.treat_hint_licking', { pct });
     } else if (st.phase === 'impatient') {
-      treatHudTextEl.textContent = compact ? '💢' : t('toast.treat_hint_impatient');
+      treatHudTextEl.textContent = t('toast.treat_hint_impatient');
     } else if (st.phase === 'afterglow') {
-      treatHudTextEl.textContent = compact ? '✨ 💛' : t('toast.treat_hint_afterglow');
+      treatHudTextEl.textContent = t('toast.treat_hint_afterglow');
     } else {
-      treatHudTextEl.textContent = compact ? `${spec.icon} ${pct}%` : t('toast.treat_hint_track');
+      treatHudTextEl.textContent = t('toast.treat_hint_track');
     }
   }
+  const phaseChanged = treatHudPillEl.dataset.phase !== st.phase;
   treatHudPillEl.dataset.phase = st.phase;
   const wasHidden = treatHudPillEl.classList.contains('hidden');
   treatHudPillEl.classList.remove('hidden');
+  if (wasHidden || phaseChanged) scheduleAgentBubbleLayout();
   if (wasHidden) {
     requestAnimationFrame(() => syncWin7OverlayFn?.(false));
   }
@@ -424,6 +426,7 @@ function cleanupTreatModeDesktop(stopEngine: boolean): void {
   if (treatHudPillEl && !treatHudPillEl.classList.contains('hidden')) {
     treatHudPillEl.classList.add('hidden');
   }
+  if (wasActive) scheduleAgentBubbleLayout();
   if (wasActive || stopEngine) {
     void invoke('set_treat_active', { active: false }).catch(() => {});
   }
@@ -532,6 +535,18 @@ function resetBubbleHeadroomCss(nextEpoch?: number): void {
   clearTransientStageLocks();
 }
 
+let lastNativeHeadKey: string | undefined;
+function syncNativeHeadBounds() {
+  // Quantize the animated head to avoid an IPC call for every subtle sway.
+  const bounds = engine?.paintedHeadBounds()?.map(value => Math.round(value * 256) / 256) ?? null;
+  const key = bounds?.join(',') ?? '';
+  if (key === lastNativeHeadKey) return;
+  lastNativeHeadKey = key;
+  void invoke('set_pet_head_bounds', { bounds }).catch(() => {
+    if (key === lastNativeHeadKey) lastNativeHeadKey = undefined;
+  });
+}
+
 function getPetStageHeight(): number {
   const insetDerived = Math.max(1, Math.round(window.innerHeight - appliedBubbleHeadroomLog));
   const raw = petStageEl?.clientHeight ? Math.min(petStageEl.clientHeight, window.innerHeight) : insetDerived;
@@ -555,12 +570,32 @@ function applyAgentBubbleStackPosition(): {
   neededHorizLog: number;
   visible: boolean;
 } {
-  if (!agentBubbleEl) return { neededHeadroomLog: 0, neededHorizLog: handoverWidth, visible: false };
+  const stageW = getPetStageWidth();
+  let treatWidth = 0;
+  let treatHeight = 0;
+  if (treatHudPillEl && !treatHudPillEl.classList.contains('hidden')) {
+    // Request the natural single-line width even if a long translation has
+    // to wrap while the native window is settling or at a screen edge.
+    treatHudPillEl.dataset.measure = '';
+    const intrinsic = treatHudPillEl.getBoundingClientRect();
+    const intrinsicWidth = Math.ceil(intrinsic.width);
+    delete treatHudPillEl.dataset.measure;
+    setBubbleStyle(treatHudPillEl, '--treat-hud-copy-width', `${intrinsicWidth - 44}px`);
+
+    const capsule = treatHudPillEl.getBoundingClientRect();
+    setBubbleStyle(treatHudPillEl, '--treat-hud-half-width', `${Math.ceil(capsule.width) / 2}px`);
+    const viewportStageW = Math.max(1, window.innerWidth - appliedBubbleLeftLog - appliedBubbleRightLog);
+    treatWidth = Math.max(0, intrinsicWidth + 16 - Math.min(stageW, viewportStageW));
+    const widthStillExpanding = intrinsicWidth > window.innerWidth - 8 &&
+      treatWidth > appliedBubbleLeftLog + appliedBubbleRightLog &&
+      treatWidth !== lastBubbleReqHoriz;
+    treatHeight = Math.ceil(widthStillExpanding ? intrinsic.height : capsule.height) + 6;
+  }
+  if (!agentBubbleEl) return { neededHeadroomLog: 0, neededHorizLog: Math.max(treatWidth, handoverWidth), visible: false };
   const peek = currentPeekEdge;
   if (agentBubbleEl.dataset.peek !== peek) agentBubbleEl.dataset.peek = peek;
 
   const stageH = getPetStageHeight();
-  const stageW = getPetStageWidth();
   const headphonesOn = shouldWearHeadphonesNow();
   const anchor = computeAgentBubbleAnchor({
     stageHeight: stageH,
@@ -578,9 +613,9 @@ function applyAgentBubbleStackPosition(): {
     ? fitBudingAgentBubbles(agentBubbleEl, anchor, window.innerHeight)
     : visible ? agentBubbleEl.offsetHeight : 0;
   const topMargin = 6;
-  const neededHeadroomLog = visible
-    ? Math.max(0, Math.ceil(stackH - anchor.builtInHeadroomPx))
-    : 0;
+  const neededHeadroomLog = Math.max(0, Math.ceil(
+    (visible ? stackH : 0) + treatHeight - anchor.builtInHeadroomPx,
+  ));
   const neededHorizLog =
     visible
       ? Math.max(0, Math.ceil(MIN_BUBBLE_STAGE_W_LOG - stageW))
@@ -597,7 +632,7 @@ function applyAgentBubbleStackPosition(): {
     setBubbleStyle(agentBubbleEl, '--agent-bubble-bottom', `${finalBottom}px`);
   }
 
-  return { neededHeadroomLog, neededHorizLog: Math.max(neededHorizLog, handoverWidth), visible };
+  return { neededHeadroomLog, neededHorizLog: Math.max(neededHorizLog, handoverWidth, treatWidth), visible };
 }
 
 function flushBubbleHeadroomRequest(req: BubbleHeadroomRequest): void {
@@ -739,7 +774,11 @@ function syncAgentBubbleLayout(): void {
   const { neededHeadroomLog, neededHorizLog } = applyAgentBubbleStackPosition();
   const currentTop = Math.round(appliedBubbleHeadroomLog);
   const currentHoriz = Math.round(appliedBubbleLeftLog + appliedBubbleRightLog);
-  const needsGrow = neededHeadroomLog > currentTop || neededHorizLog > currentHoriz;
+  // One axis may have reached the OS cap while the other still needs to
+  // shrink. A previously requested extension must not pin that other axis.
+  const needsGrow =
+    (neededHeadroomLog > currentTop && neededHeadroomLog !== lastBubbleReqTop) ||
+    (neededHorizLog > currentHoriz && neededHorizLog !== lastBubbleReqHoriz);
   const needsShrink = neededHeadroomLog < currentTop || neededHorizLog < currentHoriz;
 
   if (needsGrow) {
@@ -865,6 +904,7 @@ function syncEngine2DState(): void {
       ? settings.tailKeyMode
       : 'smart';
   const tailIds = Array.isArray(settings.tailKeyIds) ? settings.tailKeyIds : [...DEFAULT_TAIL_KEY_IDS];
+  engine.setTailKeyConfig(tailMode, tailIds);
   const collarColor: CollarColorId =
     settings.collarColor === 'red' ||
     settings.collarColor === 'blue' ||
@@ -877,7 +917,7 @@ function syncEngine2DState(): void {
 
   engine.syncPrivacyLabel();
   engine.showKeyBubbles = settings.showKeyBubbles;
-  engine.setCatAppearance(nextCatId, activeCat, settings.handoverEnabled !== false);
+  void engine.setCatAppearance(nextCatId, activeCat, settings.handoverEnabled !== false).then(syncNativeHeadBounds);
   engine.setHeadphones(shouldWearHeadphonesNow());
   engine.setNameTag(
     buildNameTagConfigForCat({
@@ -1327,7 +1367,7 @@ function syncMenuUI(): void {
     engine.showKeyBubbles = settings.showKeyBubbles;
   }
   const nextCatId = activeCat?.id || 'buding';
-  engine?.setCatAppearance(nextCatId, activeCat, settings.handoverEnabled !== false);
+  void engine?.setCatAppearance(nextCatId, activeCat, settings.handoverEnabled !== false).then(syncNativeHeadBounds);
   agentBubbleEl?.classList.toggle('buding-bubbles', isPaintedCat(nextCatId) || Boolean(activeCat?.skinPack || activeCat?.image));
 
   engine?.setHeadphones(shouldWearHeadphonesNow());
@@ -2294,7 +2334,7 @@ async function bootstrap(): Promise<void> {
         if (!tailPickerOpen && settings.typingSoundEnabled) {
           catAudio.playKeyUp(p.vk, computeKeySoundPan(p.vk));
         }
-        if (tailPickerOpen)         engine?.onKeyUp(p.vk);
+        engine?.onKeyUp(p.vk);
         break;
       case 'trackpad':
         lastPadPoints = p.points;
@@ -2393,7 +2433,7 @@ async function bootstrap(): Promise<void> {
         cleanupTreatModeDesktop(true);
       }
     }
-    if (privacyActive)     engine?.setPrivacyMode(privacyActive);
+    engine?.setPrivacyMode(privacyActive);
     agentCompanion.setPrivacyMode(privacyActive);
   });
 
@@ -2436,6 +2476,11 @@ async function bootstrap(): Promise<void> {
 
   await listen<AgentCompanionEvent>('budingcat-agent-event', (ev) => {
     agentCompanion.handleEvent(ev.payload);
+  });
+
+  await listen('budingcat-open-tail-picker', () => {
+    closeContextMenu();
+    void openTailPicker();
   });
 
   await listen<PetInteractionEvent>('budingcat-pet-interaction', (ev) => {
@@ -2656,6 +2701,7 @@ async function bootstrap(): Promise<void> {
       prevNearLocalGaze;
     if (needsWindowCursor) {
       engine?.onWindowCursor(c.relX, c.relY, c.overCat);
+      if (c.insideWindow || prevInsideWindow) syncNativeHeadBounds();
     }
 
     prevInsideWindow = handledInside;

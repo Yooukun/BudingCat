@@ -325,3 +325,7 @@ html.menu-window-mode[data-theme] .settings-menu .desk-skin-row select {
 @media (max-width: 495px) {
   #context-menu .tab-panel:not(.hidden) { grid-template-columns: minmax(0, 1fr); }
 }
+
+.tail-key-row .setting-label { white-space: nowrap; }
+.tail-key-row .seg-control { min-width: 0; }
+.tail-key-pick { align-self: end; padding-block: 2px; }

@@ -94,5 +94,51 @@ test('2D paw input preserves the alias label and clears a shared cap on the fina
   assert.equal(anim.pressAmount, 1);
   engine.onKeyUp(0xc0);
   assert.equal(anim.pressed, false);
-  assert.equal(anim.pressAmount, 0);
+  assert.ok(anim.pressAmount > 0 && anim.pressAmount <= .32, 'only the short, low-intensity release glow remains');
+});
+
+test('explicit states win over pointer activity in both illustrated and fallback poses', async () => {
+  const { BudingActor } = await vite.ssrLoadModule('/src/budingActor.ts');
+  const base = {};
+  const happy = {};
+  const angry = {};
+  const pose = Object.assign(Object.create(BudingActor.prototype), {
+    torso: base, extras: new Map([['happy', happy], ['angry', angry]]), status: 'working',
+  });
+  const left = { x: 100, y: 120, idle: 0, pressed: 0, mode: 'mouse' };
+  const busy = { pointer: 'left', limbs: { left, right: left } };
+  const draw = motion => pose.sample(100, { x: 0, y: 0 }, false, false, false, false, { ...busy, ...motion });
+  assert.equal(draw({ expression: 'happy' }).image, happy);
+  assert.equal(draw({ expression: 'angry' }).image, angry);
+  pose.extras.clear();
+  pose.restingLimbs = () => busy.limbs;
+  assert.equal(draw({ expression: 'happy' }).petSmile, 1);
+  assert.equal(draw({ expression: 'angry' }).pose, 'angry');
+  assert.equal(draw({ expression: 'chin' }).petSmile, .96);
+  assert.equal(draw({ expression: 'sleep', sleepDepth: .2 }).blink, 1);
+  assert.ok(draw({ expression: 'boop', boop: { converge: .9, shake: 0, sneeze: 0 } }).converge > .8);
+  assert.ok(draw({ expression: 'dizzy', dizzy: { amount: .9, phase: 1, wobble: 0 } }).spiral);
+});
+
+test('actor head and nose follow the manifest seat and desk tilt', async () => {
+  const { BudingActor } = await vite.ssrLoadModule('/src/budingActor.ts');
+  const { ACTOR_SPACE } = await vite.ssrLoadModule('/src/budingSkin.ts');
+  const { centerX: x, footY: y } = ACTOR_SPACE;
+  const cat = Object.assign(Object.create(BudingActor.prototype), {
+    head: { center: { x, y: 133 }, earTopY: 74, headWidth: 108 },
+    eyes: [{ ellipse: [x - 24, 137] }, { ellipse: [x + 24, 137] }],
+  });
+  const still = cat.headHitZones({ x, y }, 0);
+  assert.ok(Math.abs(74 - still.head.y) < still.head.ry);
+  assert.ok(still.head.y < still.nose.y && still.nose.y < still.chin.y);
+  const translated = cat.headHitZones({ x: x + 12, y: y + 8 }, 0);
+  assert.equal(translated.head.x, still.head.x + 12);
+  assert.equal(translated.head.y, still.head.y + 8);
+  assert.ok(cat.headHitZones({ x, y }, -.08).head.x < still.head.x);
+  cat.head = { center: { x, y: 100 }, earTopY: 74, headWidth: 86 };
+  cat.eyes = [{ ellipse: [x - 20, 133] }, { ellipse: [x + 20, 133] }];
+  const narrow = cat.headHitZones({ x, y }, 0).head;
+  for (const side of [-1, 1]) {
+    assert.ok(Math.hypot((x + side * 38 - narrow.x) / narrow.rx, (75 - narrow.y) / narrow.ry) < 1);
+  }
 });

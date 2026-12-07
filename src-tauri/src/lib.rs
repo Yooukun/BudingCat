@@ -1213,6 +1213,7 @@ pub struct AppState {
     menu_character_import_active: AtomicBool,
     pub menu_anchor_tray: Arc<AtomicBool>,
     tail_picker_bounds: Arc<Mutex<Option<TailPickerBounds>>>,
+    pet_head_bounds: Arc<Mutex<Option<[f64; 4]>>>,
     pub menu_creating: Arc<AtomicBool>,
     pub live_creating: Arc<AtomicBool>,
     pub menu_close_gen: Arc<AtomicU64>,
@@ -3147,6 +3148,20 @@ fn set_menu_open(state: State<'_, AppState>, open: bool) {
 #[tauri::command]
 fn set_tail_picker_bounds(state: State<'_, AppState>, bounds: Option<TailPickerBounds>) {
     *state.tail_picker_bounds.lock().unwrap() = bounds;
+}
+
+#[tauri::command]
+fn set_pet_head_bounds(window: tauri::WebviewWindow, state: State<'_, AppState>, bounds: Option<[f64; 4]>) {
+    if window.label() != "main" {
+        return;
+    }
+    let bounds = bounds.filter(|[x, y, rx, ry]| {
+        (-0.15..=1.15).contains(x) && (-0.15..=1.15).contains(y)
+            && (0.001..=0.5).contains(rx) && (0.001..=0.5).contains(ry)
+    });
+    if let Ok(mut current) = state.pet_head_bounds.lock() {
+        *current = bounds;
+    }
 }
 
 #[tauri::command]
@@ -6792,11 +6807,24 @@ fn start_hit_test_loop(
     paused_guard: Arc<AtomicBool>,
 ) {
     let tail_picker_bounds = app.state::<AppState>().tail_picker_bounds.clone();
+    let pet_head_bounds = app.state::<AppState>().pet_head_bounds.clone();
     let peek_edge_state = app.state::<AppState>().peek_edge.clone();
     let treat_active = app.state::<AppState>().treat_active.clone();
     let handover_active = app.state::<AppState>().handover_active.clone();
     std::thread::spawn(move || {
         let mut last_ignore: Option<bool> = None;
+        #[cfg(target_os = "macos")]
+        let mut update_pet_cursor = {
+            use macos_window::PetCursor;
+            let mut current = PetCursor::Inactive;
+            let cursor_app = app.clone();
+            move |next| {
+                if current != next {
+                    current = next;
+                    macos_window::set_pet_cursor(&cursor_app, next);
+                }
+            }
+        };
         let mut last_cursor: (i32, i32) = (i32::MIN, i32::MIN);
         let mut last_over_cat = false;
         let mut last_inside_pet = false;
@@ -6850,6 +6878,8 @@ fn start_hit_test_loop(
             std::thread::sleep(Duration::from_millis(sleep_ms));
 
             if APP_SHUTTING_DOWN.load(Ordering::Acquire) {
+                #[cfg(target_os = "macos")]
+                update_pet_cursor(macos_window::PetCursor::Inactive);
                 break;
             }
 
@@ -6864,6 +6894,7 @@ fn start_hit_test_loop(
                 }
                 #[cfg(target_os = "macos")]
                 {
+                    update_pet_cursor(macos_window::PetCursor::Inactive);
                     mac_press_start = None;
                     mac_lbtn_was_down = true;
                 }
@@ -6882,6 +6913,7 @@ fn start_hit_test_loop(
             }
             #[cfg(target_os = "macos")]
             if macos_window::is_display_sleeping() {
+                update_pet_cursor(macos_window::PetCursor::Inactive);
                 mac_press_start = None;
                 mac_lbtn_was_down = true;
                 sleep_ms = 500;
@@ -6899,6 +6931,7 @@ fn start_hit_test_loop(
                 }
                 #[cfg(target_os = "macos")]
                 {
+                    update_pet_cursor(macos_window::PetCursor::Inactive);
                     mac_press_start = None;
                     mac_lbtn_was_down = true;
                 }
@@ -6951,6 +6984,7 @@ fn start_hit_test_loop(
                 #[cfg(target_os = "macos")]
                 if let Some(snap) = cached_mac_geom {
                     if !snap.visible {
+                        update_pet_cursor(macos_window::PetCursor::Inactive);
                         mac_press_start = None;
                         mac_lbtn_was_down = true;
                         sleep_ms = 120;
@@ -6964,6 +6998,7 @@ fn start_hit_test_loop(
                     let Some((visible, sf, px, py, pw, ph)) =
                         macos_window::query_main_window_geom(win)
                     else {
+                        update_pet_cursor(macos_window::PetCursor::Inactive);
                         sleep_ms = 120;
                         continue;
                     };
@@ -6971,6 +7006,7 @@ fn start_hit_test_loop(
                         g.store_full(visible, sf, px, py, pw, ph, Instant::now());
                     }
                     if !visible {
+                        update_pet_cursor(macos_window::PetCursor::Inactive);
                         mac_press_start = None;
                         mac_lbtn_was_down = true;
                         sleep_ms = 120;
@@ -7490,7 +7526,12 @@ fn start_hit_test_loop(
                 && cur_peek == "none"
                 && (0.14..0.81).contains(&pet_ry)
                 && cx >= win_x && cx <= pet_x + w as i32 + ins.right;
-            let over_interactive = over_interactive || handover_hit;
+            let over_painted_head = inside_pet && cur_peek == "none"
+                && pet_head_bounds.lock().ok().and_then(|bounds| *bounds).is_some_and(
+                    |[x, y, rx, ry]| ((pet_rx - x) / rx).hypot((pet_ry - y) / ry) <= 1.0,
+                );
+            let over_interactive = over_interactive || handover_hit || over_painted_head;
+            let raw_over_cat = raw_over_cat || over_painted_head;
             // While click-through is locked (and Alt is not held) or hover-peek fade is active,
             // suppress petting hover so users aren't misled by squinting eyes during pass-through.
             let over_cat = if effective_locked || hover_fade_active {
@@ -7609,6 +7650,17 @@ fn start_hit_test_loop(
             } else {
                 !over_interactive
             };
+
+            #[cfg(target_os = "macos")]
+            update_pet_cursor(if is_drag {
+                macos_window::PetCursor::Dragging
+            } else if over_cat && !should_ignore && !is_menu && !is_treat && !over_banner
+                && !over_tail_picker
+            {
+                macos_window::PetCursor::Petting
+            } else {
+                macos_window::PetCursor::Inactive
+            });
 
             if last_ignore != Some(should_ignore) {
                 #[cfg(windows)]
@@ -8433,6 +8485,7 @@ pub fn run() {
             menu_character_import_active: AtomicBool::new(false),
             menu_anchor_tray: Arc::new(AtomicBool::new(false)),
             tail_picker_bounds: Arc::new(Mutex::new(None)),
+            pet_head_bounds: Arc::new(Mutex::new(None)),
             menu_creating,
             live_creating: Arc::new(AtomicBool::new(false)),
             menu_close_gen: Arc::new(AtomicU64::new(0)),
@@ -8961,6 +9014,7 @@ pub fn run() {
             preview_sound_volume,
             set_menu_open,
             set_tail_picker_bounds,
+            set_pet_head_bounds,
             save_tail_picker_selection,
             set_dragging,
             set_peek_edge,

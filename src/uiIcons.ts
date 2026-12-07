@@ -10,8 +10,15 @@ export const AGENT_ICON_PATHS = {
 
 export type BubbleTone = keyof typeof AGENT_ICON_PATHS;
 
-export function agentIcon(tone: BubbleTone): string {
-  return `<svg class="agent-state-icon" width="14" height="14" viewBox="0 0 ${tone === 'working' ? 17 : 16} 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${AGENT_ICON_PATHS[tone]}</svg>`;
+const iconOffset: Record<BubbleTone, readonly [number, number]> = {
+  working: [-.6, .3938], thinking: [0, 0], waiting: [0, -.3], done: [-.65, -.25],
+  error: [0, -.1682], info: [0, 0], reward: [.5, .5],
+};
+
+export function agentIcon(tone: BubbleTone | 'idle'): string {
+  const icon = tone === 'idle' ? 'info' : tone;
+  const [x, y] = iconOffset[icon];
+  return `<svg class="agent-state-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(${x} ${y})">${AGENT_ICON_PATHS[icon]}</g></svg>`;
 }
 
 const EMOTION_DETAILS = {
