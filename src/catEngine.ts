@@ -4672,7 +4672,8 @@ export class BudingCatEngine {
     }
 
     const targetReach = this.catTail.active ? 1 : 0;
-    const reachRate = this.catTail.active ? 28 : 9.5;
+    // Ease out of the painted silhouette before accelerating toward the key.
+    const reachRate = this.catTail.active ? 7 + 21 * this.catTail.reach : 9.5;
     this.catTail.reach += (targetReach - this.catTail.reach) * (1 - Math.exp(-reachRate * dt));
     if (this.catTail.reach < 0.002 && !this.catTail.active) this.catTail.reach = 0;
 

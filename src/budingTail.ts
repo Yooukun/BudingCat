@@ -21,6 +21,7 @@ const SWAY_PHASES = 2 * SWAY_LIMIT / SWAY_STEP + 1;
 const ATLAS_COLUMNS = 7;
 const SWAY_PADDING_X = 9;
 const SWAY_PADDING_Y = 6;
+const REACH_BLEND = .25;
 
 function cubic(a: BudingPoint, b: BudingPoint, c: BudingPoint, d: BudingPoint, t: number): BudingPoint {
   const u = 1 - t;
@@ -93,6 +94,30 @@ function crossingSections(edges: readonly BudingPoint[][]): Set<number> {
 
 type TailMesh = { points: BudingPoint[]; faces: MeshFace[]; seam: number };
 
+function paintedBounds(image: HTMLCanvasElement, rows: TailManifest['joints']) {
+  const { width, height } = ACTOR_SPACE;
+  const rgba = image.getContext?.('2d')?.getImageData(0, 0, image.width, image.height).data;
+  let left = image.width, right = 0, top = image.height, bottom = 0;
+  if (rgba) {
+    for (let y = 0; y < image.height; y++) {
+      for (let x = 0; x < image.width; x++) {
+        if (!rgba[(y * image.width + x) * 4 + 3]) continue;
+        left = Math.min(left, x);
+        right = Math.max(right, x + 1);
+        top = Math.min(top, y);
+        bottom = y + 1;
+      }
+    }
+  }
+  const sx = width / image.width, sy = height / image.height;
+  return {
+    left: Math.max(0, Math.min(left * sx, ...rows.map(row => row[1])) - 2),
+    right: Math.min(width, Math.max(right * sx, ...rows.map(row => row[2])) + 2),
+    top: Math.min(top * sy, rows[0][0]) - 2,
+    bottom: Math.max(bottom * sy, rows.at(-1)![0]) + 2,
+  };
+}
+
 function torsoSide(torso: HTMLCanvasElement | undefined, hipY: number, side: 1 | -1) {
   const brush = torso?.getContext('2d');
   if (!brush || !torso?.width || !torso.height) return;
@@ -121,6 +146,9 @@ export class BudingTail {
   private readonly rest: BudingPoint[];
   private readonly texture: Row[];
   private readonly capDepth: number;
+  private readonly idleBounds: ReturnType<typeof paintedBounds>;
+  private readonly idleTexture: Row[];
+  private readonly idleCenters: BudingPoint[];
   private readonly hipEdge?: (p: BudingPoint) => number | undefined;
   private readonly swayBounds: { x: number; y: number; width: number; height: number };
   private swayAtlas?: CanvasRenderingContext2D;
@@ -133,7 +161,7 @@ export class BudingTail {
     const tipY = rows[0][0];
     const baseY = rows.at(-1)![0];
     const sampleRow = (y: number): Row => {
-      const next = Math.max(1, rows.findIndex(row => row[0] >= y));
+      const next = Math.max(1, y >= baseY ? rows.length - 1 : rows.findIndex(row => row[0] >= y));
       const [a, b] = [rows[next - 1], rows[next]];
       const t = unit((y - a[0]) / (b[0] - a[0]));
       return [y, mix(a[1], b[1], t), mix(a[2], b[2], t)];
@@ -165,24 +193,36 @@ export class BudingTail {
       return sampleRow(sourceY);
     });
     this.texture.push(sampleRow(tipY + this.capDepth * .5), rows[0]);
-    const x = Math.floor(Math.min(this.root.x - this.rootRadius, ...rows.map(row => row[1]))) - SWAY_PADDING_X;
-    const y = Math.floor(Math.min(tipY, this.root.y - this.rootRadius)) - SWAY_PADDING_Y;
+    this.idleBounds = paintedBounds(image, rows);
+    const { left, right, top, bottom } = this.idleBounds;
+    this.idleTexture = this.rest.map((_, i) => [mix(bottom, tipY, i / sections), left, right]);
+    this.idleTexture.push([(tipY + top) * .5, left, right], [top, left, right]);
+    this.idleCenters = this.idleTexture.map(([y]) => {
+      const [row, l, r] = sampleRow(Math.max(tipY, Math.min(baseY, y)));
+      return { x: (l + r) * .5, y: row };
+    });
+    const x = Math.floor(left) - SWAY_PADDING_X;
+    const y = Math.floor(top) - SWAY_PADDING_Y;
     this.swayBounds = {
       x, y,
-      width: Math.ceil(Math.max(this.root.x + this.rootRadius, ...rows.map(row => row[2]))) + SWAY_PADDING_X - x,
-      height: Math.ceil(Math.max(baseY, this.root.y + this.rootRadius)) + SWAY_PADDING_Y - y,
+      width: Math.ceil(right) + SWAY_PADDING_X - x,
+      height: Math.ceil(bottom) + SWAY_PADDING_Y - y,
     };
   }
 
-  private centerline(sway: number, reach?: BudingTailReach) {
+  private idleShift(y: number, sway: number): BudingPoint {
+    const top = this.art.joints[0][0], bottom = this.art.joints.at(-1)![0];
+    const x = unit((bottom - y) / (bottom - top)) ** 1.65 * sway;
+    return { x, y: x * .08 };
+  }
+
+  private centerline(sway: number, reach: BudingTailReach) {
     const root = this.root;
     const side = this.side;
     const hip = this.art.root;
-    const amount = unit(reach?.amount ?? 0);
+    const amount = unit(reach.amount);
     const segments = this.rest.length - 1;
     const flex = (u: number) => u ** 1.65 * sway * (1 - amount);
-    if (!reach || !amount) return this.rest.map((p, i) => ({ x: p.x + flex(i / segments), y: p.y + flex(i / segments) * .08 }));
-
     const target = reach.target;
     const goal = reach.destination ?? target;
     const across = reach.cue === 'thump' ? 0 : unit(((hip.x - goal.x) * side - 9) / 42);
@@ -242,14 +282,14 @@ export class BudingTail {
     return guide;
   }
 
-  private mesh(sway: number, reach?: BudingTailReach): TailMesh {
-    const key = [sway, reach?.amount, reach?.target.x, reach?.target.y, reach?.destination?.x, reach?.destination?.y, reach?.cue].join();
+  private mesh(sway: number, reach: BudingTailReach): TailMesh {
+    const key = [sway, reach.amount, reach.target.x, reach.target.y, reach.destination?.x, reach.destination?.y, reach.cue].join();
     if (this.lastMesh?.key === key) return this.lastMesh.mesh;
     const count = this.rest.length - 1;
     const raw = resample(this.centerline(sway, reach), count);
     const roughStep = raw.length / count;
     const bendPasses = Math.min(24, Math.max(6, (this.rootRadius / Math.max(1, roughStep)) ** 2));
-    const passes = Math.round(mix(2, bendPasses, unit((reach?.amount ?? 0) * 6)));
+    const passes = Math.round(mix(2, bendPasses, unit(reach.amount * 6)));
     const { samples: points, length } = resample(roundGuide(raw.samples, passes), count);
     const step = length / count;
     const end = points[count];
@@ -282,7 +322,8 @@ export class BudingTail {
       if (wedge < -1e-5) radii[i] = Math.min(radii[i], Math.max(0, a.y * dx - a.x * dy) * .84 / -wedge);
     }
     const sx = this.image.width / ACTOR_SPACE.width, sy = this.image.height / ACTOR_SPACE.height;
-    const tex = this.texture.map(([y, l, r]) => [{ x: l * sx, y: y * sy }, { x: r * sx, y: y * sy }]);
+    const uv = ([y, l, r]: Row) => [{ x: l * sx, y: y * sy }, { x: r * sx, y: y * sy }];
+    const tex = this.texture.map(uv);
     const outline = () => points.map((p, i) => {
       const { x, y } = directions[i];
       const r = radii[i];
@@ -305,15 +346,9 @@ export class BudingTail {
       featherWidths();
       edges = outline();
     }
-    const faces: MeshFace[] = [];
-    for (let i = 0; i < tex.length - 1; i++) {
-      const [a, b] = edges[i], [c, d] = edges[i + 1];
-      const [sa, sb] = tex[i], [sc, sd] = tex[i + 1];
-      faces.push({ source: [sa, sb, sc], target: [a, b, c] }, { source: [sb, sd, sc], target: [b, d, c] });
-    }
     const spacing = Math.max(.01, step);
     let seam = Math.max(2, Math.min(count - 1, Math.round((this.rootInset + this.rootRadius * .26) / spacing)));
-    if (this.hipEdge && reach) {
+    if (this.hipEdge) {
       const lastHipStrip = Math.min(count - 1, Math.round((this.rootInset + this.rootRadius + 22) / spacing));
       // Only check the short attachment around the hip. The later sweep may
       // intentionally cross in front of the torso and must remain visible.
@@ -325,19 +360,48 @@ export class BudingTail {
         if (clear) break;
       }
     }
-    const mesh = { points: points.slice(0, count + 1), faces, seam };
+    const amount = unit(reach.amount / REACH_BLEND);
+    const blend = amount ** 2 * (3 - 2 * amount);
+    if (blend < 1) {
+      // Start at the original horizontal strips. Move both their UVs and the
+      // painted edges into the bent mesh, so the slanted root and curled tip
+      // never swap textures at the start or end of the action.
+      this.idleTexture.forEach((row, i) => {
+        const [y, left, right] = row;
+        const shift = this.idleShift(y, sway);
+        const [l, r] = uv(row);
+        tex[i] = [lerp(l, tex[i][0], blend), lerp(r, tex[i][1], blend)];
+        edges[i] = [lerp({ x: left + shift.x, y: y + shift.y }, edges[i][0], blend),
+          lerp({ x: right + shift.x, y: y + shift.y }, edges[i][1], blend)];
+        const center = this.idleCenters[i];
+        points[i] = lerp({ x: center.x + shift.x, y: center.y + shift.y }, points[i], blend);
+      });
+      // The painted tail begins behind the torso. Hand its outside strips
+      // forward progressively, keeping one shared strip at the seam.
+      seam = Math.round(mix(edges.length - 2, seam, blend));
+    }
+    const mesh = { points: points.slice(0, count + 1), faces: this.stripFaces(tex, edges), seam };
     this.lastMesh = { key, mesh };
     return mesh;
   }
 
   public points(sway: number, reach?: BudingTailReach): BudingPoint[] {
-    return this.mesh(sway, reach).points;
+    if (reach && reach.amount > 0) return this.mesh(sway, reach).points;
+    return this.art.joints.map(([y, lo, hi]) => {
+      const shift = this.idleShift(y, sway);
+      return { x: (lo + hi) * .5 + shift.x, y: y + shift.y };
+    }).reverse();
   }
 
   public draw(ctx: CanvasRenderingContext2D, sway: number, reach?: BudingTailReach, layer: TailLayer = 'whole'): void {
     if (!this.image.width) return;
-    if (layer === 'whole' && !reach && Math.abs(sway) <= SWAY_LIMIT && ctx.globalAlpha === 1 && this.drawCachedSway(ctx, sway)) return;
-    this.drawMesh(ctx, sway, reach, layer);
+    if (reach && reach.amount > 0) {
+      this.drawMesh(ctx, sway, reach, layer);
+    } else if (layer !== 'front') {
+      if (sway === 0 || Math.abs(sway) > SWAY_LIMIT || ctx.globalAlpha !== 1 || !this.drawCachedSway(ctx, sway)) {
+        this.drawIdle(ctx, sway);
+      }
+    }
   }
 
   get cachePixels(): number {
@@ -348,6 +412,7 @@ export class BudingTail {
   dispose(): void {
     releaseCanvas(this.swayAtlas?.canvas);
     this.swayAtlas = undefined;
+    this.paintedPhases.fill(0);
   }
 
   private drawCachedSway(ctx: CanvasRenderingContext2D, sway: number): boolean {
@@ -374,7 +439,7 @@ export class BudingTail {
       brush.clip();
       const sx = tileWidth / width, sy = tileHeight / height;
       brush.setTransform(sx, 0, 0, sy, tx - x * sx, ty - y * sy);
-      this.drawMesh(brush, phase * SWAY_STEP - SWAY_LIMIT);
+      this.drawIdle(brush, phase * SWAY_STEP - SWAY_LIMIT);
       brush.restore();
       this.paintedPhases[phase] = 1;
     }
@@ -382,7 +447,33 @@ export class BudingTail {
     return true;
   }
 
-  private drawMesh(ctx: CanvasRenderingContext2D, sway: number, reach?: BudingTailReach, layer: TailLayer = 'whole'): void {
+  private stripFaces(texture: BudingPoint[][], edges: BudingPoint[][]): MeshFace[] {
+    const faces: MeshFace[] = [];
+    for (let i = 0; i < texture.length - 1; i++) {
+      const [a, b] = edges[i], [c, d] = edges[i + 1];
+      const [sa, sb] = texture[i], [sc, sd] = texture[i + 1];
+      faces.push({ source: [sa, sb, sc], target: [a, b, c] }, { source: [sb, sd, sc], target: [b, d, c] });
+    }
+    return faces;
+  }
+
+  private drawIdle(ctx: CanvasRenderingContext2D, sway: number): void {
+    const { width, height } = ACTOR_SPACE;
+    if (sway === 0) {
+      ctx.drawImage(this.image, 0, 0, width, height);
+      return;
+    }
+    const { left, right, top, bottom } = this.idleBounds;
+    const rows = [top, ...this.art.joints.map(row => row[0]), bottom];
+    const offsets = rows.map(y => this.idleShift(y, sway));
+    // A horizontal translation at each original joint preserves its width
+    // and every pixel out to the soft edges of the art.
+    const tex = rows.map(y => [left, right].map(x => ({ x: x * this.image.width / width, y: y * this.image.height / height })));
+    const edges = rows.map((y, i) => [left, right].map(x => ({ x: x + offsets[i].x, y: y + offsets[i].y })));
+    BudingRigRenderer.draw(ctx, this.image, this.stripFaces(tex, edges));
+  }
+
+  private drawMesh(ctx: CanvasRenderingContext2D, sway: number, reach: BudingTailReach, layer: TailLayer): void {
     const { faces, seam } = this.mesh(sway, reach);
     // Share one strip at the hip to cover the independently antialiased edges.
     const selection = layer === 'root' ? faces.slice(0, (seam + 1) * 2)

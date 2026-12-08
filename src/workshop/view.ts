@@ -9,12 +9,15 @@ export const TOOL_NAMES = {
   addMask: '增加遮罩', eraseMask: '擦除遮罩', stamp: '仿制图章', blend: '接缝抹匀', lid: '眼皮吸管', hand: '抓手',
 } as const;
 export type Tool = keyof typeof TOOL_NAMES;
+export const tailHint = (precise: boolean) => precise
+  ? '精细尾骨：从尾尖到尾根，每个点都放在那一行尾巴的中间。拖动一节可单独微调。'
+  : '三点校准：尾尖放在末端，尾中放在弯处，尾根放在屁股与尾巴相接处。拖一点，整条尾巴跟着顺弧。';
 export const toolHints: Record<Tool, string> = {
-  anchor: '拖动圆点校准肩、爪、耳顶和尾骨。眼眶有两个半径手柄与一个倾角手柄。',
+  anchor: '先涂好遮罩，再拖动圆点校准肩、爪、耳顶和尾骨；遮罩决定哪些像素属于部件，锚点决定怎么弯、从哪甩。',
   magic: '点选背景颜色。可多次点选不同色块，用容差限制相近颜色。',
   erase: '拖动笔刷擦除背景。可用恢复原图笔刷补回毛边。',
   restore: '拖动笔刷恢复导入图像的像素。',
-  addMask: '为选中的前臂或尾巴添加遮罩。松手后更新提取结果。',
+  addMask: '为选中的前臂或尾巴涂抹遮罩（决定哪些像素会跟着动）。松手后更新提取结果，涂好再微调锚点。',
   eraseMask: '从选中的部件遮罩中擦除像素，躯干会保留这部分。',
   stamp: '按住 Alt / Option 点取毛纹，然后用柔边笔刷涂在待修补的胸腹。',
   blend: '无需吸色，沿胸腹补丁接缝轻刷即可把毛色揉匀。',
@@ -134,13 +137,15 @@ export function workshopMarkup() { return `
     </div>
     <div class="legend"><span id="view-hint">双指平移 · Ctrl/Cmd + 滚轮缩放</span><span class="dot eyes"></span>眼眶<span class="dot arms"></span>肩与前爪<span class="dot tail"></span>尾骨
       <label id="dim-source-label" hidden><input type="checkbox" id="dim-source" checked>压暗原图</label>
-      <label><input type="checkbox" id="show-anchors" checked>显示锚点</label></div>
+      <span class="anchor-options"><label><input type="checkbox" id="show-anchors" checked>显示锚点</label>
+        <label class="tail-detail"><input type="checkbox" id="precise-tail" aria-describedby="tool-tip">精细尾骨</label></span></div>
     <p id="tool-tip" class="tip"></p>
     <section id="workshop-guide" class="panel guide" aria-labelledby="guide-title" hidden>
       <div><h2 id="guide-title">操作指引</h2><button type="button" id="guide-close">收起指引</button></div>
       <ul>
         <li><b>导入去底</b> 拖入、点击 ＋ 或 Cmd/Ctrl+V 粘贴。</li>
-        <li><b>拆件校准</b> 让蓝色椭圆刚好框住整只眼睛，即可跟踪瞳孔与眨眼。按 [ / ] 调笔刷直径。</li>
+        <li><b>拆件校准</b> <b>先涂遮罩，再调锚点</b>：遮罩决定哪些像素属于前臂/尾巴，锚点决定怎么弯、从哪甩。让蓝色椭圆刚好框住整只眼睛，即可跟踪瞳孔与眨眼。按 [ / ] 调笔刷直径。</li>
+        <li><b>摆尾巴</b> 默认只摆尾尖（拍键落点）、尾中（弧度）和尾根（衔接处）。要单独修一小段，勾选「精细尾骨」，沿尾巴中间逐点微调。</li>
         <li><b>放大试演</b> Space 拖动或 H 抓手，双指滑动平移，双指捏合或 Cmd/Ctrl+滚轮缩放，Cmd/Ctrl+0 复位。</li>
         <li><b>体检导出</b> Cmd/Ctrl+Z 撤销，Cmd/Ctrl+Shift+Z 或 Ctrl+Y 重做。</li>
       </ul>

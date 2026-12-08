@@ -14,7 +14,7 @@ import { WorkshopPreview, type Pose } from './preview';
 import { alphaBounds, cleanIslands, clamp, copyRaster, defringe, getColor, hexColor, paintDisk, removeBackground, type PixelPoint, type Raster } from './raster';
 import { guessMasks, safeSkinId, sampleFur, type Part, type RasterLayers } from './rig';
 import { MAX_ZOOM, MIN_ZOOM, clampToArtboard, defaultViewport, onArtboard, panViewport, wheelNavigation, workshopShortcut, zoomViewport } from './viewport';
-import { LAYER_NAMES, toolHints, workshopMarkup, type Tool } from './view';
+import { LAYER_NAMES, tailHint, toolHints, workshopMarkup, type Tool } from './view';
 import './workshop.css';
 
 const select = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -53,7 +53,7 @@ let opened = 0;
 let busy = false;
 let sliderStart: { id: string; document: WorkshopDocument } | undefined;
 let archive: { document: WorkshopDocument; skin: SkinArchive; bytes: Uint8Array } | undefined;
-let edit: { pointerId: number; last?: PixelPoint; origin: PixelPoint; move?: (p: PixelPoint) => void;
+let edit: { pointerId: number; last?: PixelPoint; origin: PixelPoint; move?: (p: PixelPoint) => void; hint?: string;
   before: WorkshopDocument; cloneSource?: Raster } | undefined;
 let pan: { pointerId: number; last: PixelPoint; temporary: boolean } | undefined;
 let spaceHeld = false;
@@ -77,7 +77,9 @@ function preference(key: string) {
 }
 
 function toolHint(hint?: string) {
-  const next = hint ?? (doc && step <= 2 ? toolHints[tool] : '');
+  const showTail = step === 2 && (tool === 'anchor' || part === 'tail');
+  const base = doc && step <= 2 ? toolHints[tool] : '';
+  const next = hint ?? edit?.hint ?? (showTail && base ? base + ' ' + tailHint(input('precise-tail').checked) : base);
   if (lastHint !== next) select('tool-tip').textContent = lastHint = next;
 }
 
@@ -91,6 +93,7 @@ function draw() {
   const useBrush = cursor && !spaceHeld && !pan && ['erase', 'restore', 'addMask', 'eraseMask', 'stamp', 'blend'].includes(tool);
   editor.draw(doc, layers, view, part, coreLayer, {
     showAnchors: input('show-anchors').checked && step !== 1,
+    preciseTail: input('precise-tail').checked,
     dimSource: input('dim-source').checked, live: !!edit && !edit.move,
     brush: useBrush ? { at: cursor!, radius: number('brush-size') / 2 } : undefined,
     sample: tool === 'stamp' ? donor : undefined,
@@ -159,6 +162,7 @@ function refresh() {
   select('health').hidden = step !== 4;
   select('source-label').textContent = doc?.filename ?? '可拖入 PNG、JPG、WebP 或 .budingcat';
   toolHint();
+  input('precise-tail').disabled = !doc || step === 1 || view === 'part' || !input('show-anchors').checked;
   select('dim-source-label').hidden = view !== 'masks';
   button('always-on-top').disabled = !native;
   button('next-step').hidden = step === 4;
@@ -447,11 +451,14 @@ function startStroke(event: PointerEvent) {
   const maskBrush = tool === 'addMask' || tool === 'eraseMask';
   const next = maskBrush ? beginMaskStroke(doc, part) : { ...doc };
   let move: ((p: PixelPoint) => void) | undefined;
+  let hint: string | undefined;
   let cloneSource: Raster | undefined;
   if (tool === 'anchor') {
+    if (!input('show-anchors').checked) return;
     next.draft = duplicateManifest(doc.draft);
-    const handle = editor.pickHandle(next.draft, at);
+    const handle = editor.pickHandle(next.draft, at, input('precise-tail').checked);
     if (!handle) return;
+    hint = handle.hint;
     const offset = { x: handle.position.x - at.x, y: handle.position.y - at.y };
     move = p => handle.move(clampToArtboard({ x: p.x + offset.x, y: p.y + offset.y }));
   } else if (tool === 'stamp' || tool === 'blend') {
@@ -469,7 +476,8 @@ function startStroke(event: PointerEvent) {
   clearTimeout(previewTimer);
   revision++;
   doc = next;
-  edit = { pointerId: event.pointerId, last: at, origin: at, before, move, cloneSource };
+  edit = { pointerId: event.pointerId, last: at, origin: at, before, move, hint, cloneSource };
+  toolHint();
   canvas.setPointerCapture(event.pointerId);
   if (!move) brush(at);
   draw();
@@ -488,7 +496,8 @@ function changeStroke(event: PointerEvent) {
   const at = editor.coordinates(event);
   cursor = onArtboard(at) ? at : undefined;
   showLidSample(event);
-  const handle = doc && cursor && tool === 'anchor' && view !== 'part' && !spaceHeld ? editor.pickHandle(doc.draft, cursor) : undefined;
+  const handle = !edit && doc && cursor && tool === 'anchor' && view !== 'part' && !spaceHeld && input('show-anchors').checked
+    ? editor.pickHandle(doc.draft, cursor, input('precise-tail').checked) : undefined;
   toolHint(handle?.hint);
   if (edit) {
     if (edit.move) edit.move(at);
@@ -689,7 +698,7 @@ root.addEventListener('change', async event => {
     const file = item.files?.[0]; item.value = ''; if (file) await importLayer(file);
     return;
   }
-  if (item.id === 'show-anchors' || item.id === 'dim-source') { draw(); return; }
+  if (item.id === 'show-anchors' || item.id === 'precise-tail' || item.id === 'dim-source') { refresh(); draw(); return; }
   if (item.dataset.lidColor !== undefined) {
     const eye = item.dataset.lidColor === '0' ? 0 : 1;
     confirmLids(next => setLidColor(next, eye, item.value), '已更新眼皮颜色，右侧将眨眼确认。');

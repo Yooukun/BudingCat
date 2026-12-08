@@ -18,7 +18,42 @@ const { defaultViewport, zoomViewport, panViewport, viewportPoint, worldPoint, o
 const { DocumentHistory, assembly, replaceLayer, decodeLayerPng, beginMaskStroke,
   finishAnchorMove, setLidColor, clipboardImage } = await server.ssrLoadModule('/src/workshop/document.ts');
 
-const { MASK_COLORS } = await server.ssrLoadModule('/src/workshop/editor.ts');
+const { MASK_COLORS, simpleTailHandles } = await server.ssrLoadModule('/src/workshop/editor.ts');
+
+test('three tail controls preserve the original widths and apply quadratic displacement with a valid shaft', async () => {
+  const { builtinSkin } = await server.ssrLoadModule('/src/budingSkinSource.ts');
+  for (const id of ['buding', 'danjuan', 'danzai']) {
+    const original = builtinSkin(id).manifest;
+    for (const index of [0, 1, 2]) {
+      const manifest = structuredClone(original);
+      const tail = manifest.tail;
+      const handles = simpleTailHandles(tail);
+      assert.deepEqual(handles.map(handle => handle.label), ['尾尖', '尾中', '尾根']);
+      assert.equal(handles[0].hint, '尾尖：放在尾巴最末端，决定伸尾拍键的落点。');
+      const p = handles[index].position;
+      handles[index].move({ x: p.x + 8, y: p.y + 6 });
+      const edited = simpleTailHandles(tail);
+      assert.ok(Math.abs(edited[index].position.x - p.x - 8) < 1e-8);
+      assert.ok(Math.abs(edited[index].position.y - p.y - 6) < 1e-8);
+      for (const other of [0, 1, 2].filter(i => i !== index)) {
+        assert.ok(Math.hypot(edited[other].position.x - handles[other].position.x,
+          edited[other].position.y - handles[other].position.y) < 1e-8);
+      }
+      assert.notEqual(tail.shaftEndY, original.tail.shaftEndY);
+      const before = original.tail.joints;
+      const moved = tail.joints.map((row, i) => {
+        assert.ok(Math.abs(row[2] - row[1] - (before[i][2] - before[i][1])) < 1e-8);
+        return row[1] - before[i][1];
+      });
+      const slopes = moved.slice(1).map((x, i) => (x - moved[i]) / (before[i + 1][0] - before[i][0]));
+      const curvature = slopes.slice(1).map((x, i) => (x - slopes[i]) / (before[i + 2][0] - before[i][0]));
+      assert.ok(curvature.every(value => Math.abs(value - curvature[0]) < 1e-8));
+      assert.equal(parseBudingManifest(manifest).tail.joints.length, before.length);
+      handles[index].move({ x: -900, y: 900 });
+      assert.equal(parseBudingManifest(manifest).tail.joints.length, before.length);
+    }
+  }
+});
 
 function put(image, x, y, color) {
   image.data.set(color, (y * image.width + x) * 4);

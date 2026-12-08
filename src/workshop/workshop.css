@@ -160,10 +160,13 @@ input[type="range"] { width: 100%; min-width: 0; display: block; margin: 2px 0 0
 .empty-mark { display: grid; place-items: center; width: 46px; height: 46px; border: 1px solid var(--m-border-soft);
   border-radius: 14px; background: var(--m-accent-soft); color: var(--m-border-strong); font-size: 28px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--m-muted); font-size: 11px; }
-.legend label { margin-left: auto; white-space: nowrap; display: flex; align-items: center; gap: 3px; }
+.legend label { white-space: nowrap; display: inline-flex; align-items: center; gap: 3px; }
+.anchor-options { display: inline-flex; flex-wrap: wrap; gap: 9px; margin-left: auto; }
+.tail-detail:has(input:checked) { color: var(--m-text); }
+.tail-detail:has(input:disabled) { opacity: .6; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 .eyes { background: #295d92; } .arms { background: #b75e2e; } .tail { background: #377950; }
-.tip { min-height: 18px; }
+.tip { min-height: 18px; line-height: 1.5; }
 .guide { font-size: 11px; }
 .guide > div { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .guide > div button { min-height: 23px; padding: 1px 6px; }

@@ -11,6 +11,7 @@ interface Handle {
   position: PixelPoint;
   color: string;
   hint: string;
+  label?: string;
   outline?: boolean;
   move: (next: PixelPoint) => void;
 }
@@ -74,7 +75,69 @@ function eyes(manifest: BudingManifest): Handle[] {
   });
 }
 
-function tails(manifest: BudingManifest): Handle[] {
+type Tail = BudingManifest['tail'];
+type Joint = Tail['joints'][number];
+
+function jointCenter([y, left, right]: Joint): PixelPoint {
+  return { x: (left + right) / 2, y };
+}
+
+const simpleTailLabels = [
+  ['尾尖', '放在尾巴最末端，决定伸尾拍键的落点。'],
+  ['尾中', '放在尾巴明显弯曲的地方，拖这里可以顺整条尾巴的弧度。'],
+  ['尾根', '放在尾巴和屁股相接的地方，决定尾巴从哪里长出来。'],
+] as const;
+
+function limitDelta(delta: number, constraints: readonly (readonly [weight: number, min: number, max: number])[]) {
+  let low = -Infinity, high = Infinity;
+  for (const [weight, min, max] of constraints) {
+    if (Math.abs(weight) < 1e-12) continue;
+    low = Math.max(low, (weight > 0 ? min : max) / weight);
+    high = Math.min(high, (weight > 0 ? max : min) / weight);
+  }
+  return clamp(delta, low, high);
+}
+
+export function simpleTailHandles(tail: Tail): Handle[] {
+  const { joints, root, shaftEndY } = tail;
+  const first = joints[0], mid = joints[Math.floor((joints.length - 1) / 2)], last = joints.at(-1)!;
+  const length = last[0] - first[0];
+  const m = (mid[0] - first[0]) / length;
+  const centers = [jointCenter(first), jointCenter(mid), root];
+  return simpleTailLabels.map(([label, explanation], i) => ({
+    position: centers[i], color: tailColor, label, hint: `${label}：${explanation}`,
+    move(p) {
+      // Evaluate a quadratic Bézier displacement through the three visible
+      // points and apply it to the existing curve so subtle curls survive.
+      const a = Number(i === 0), b = Number(i === 2);
+      const control = (Number(i === 1) - (1 - m) ** 2 * a - m ** 2 * b) / (2 * m * (1 - m));
+      const swing = (y: number) => {
+        const t = (y - first[0]) / length, u = 1 - t;
+        return u * u * a + 2 * u * t * control + t * t * b;
+      };
+      const weights = joints.map(([y]) => swing(y));
+      const dx = limitDelta(p.x - centers[i].x, [
+        ...joints.map(([, left, right], j) => [weights[j], -left, width - right] as const),
+        [b, -root.x, width - root.x],
+      ]);
+      const dy = limitDelta(p.y - centers[i].y, [
+        ...joints.map(([y], j) => [weights[j], -y, height - y] as const),
+        ...joints.slice(1).map(([y], j) => {
+          const gap = y - joints[j][0];
+          return [weights[j + 1] - weights[j], Math.min(.1, gap) - gap, Infinity] as const;
+        }),
+        [b, -root.y, height - root.y],
+      ]);
+      tail.joints = joints.map(([y, left, right], j) => [y + weights[j] * dy, left + weights[j] * dx, right + weights[j] * dx]);
+      if (i === 2) tail.root = { x: root.x + dx, y: root.y + dy };
+      const min = tail.joints[0][0], max = tail.joints.at(-1)![0];
+      const margin = Math.min(.01, (max - min) / 3);
+      tail.shaftEndY = clamp(shaftEndY + swing(shaftEndY) * dy, min + margin, max - margin);
+    },
+  }));
+}
+
+function detailedTailHandles(manifest: BudingManifest): Handle[] {
   function move(index: number, p: PixelPoint) {
     const joints = manifest.tail.joints.map(row => [...row] as [number, number, number]);
     const [oldY, left, right] = joints[index], half = (right - left) / 2;
@@ -86,17 +149,25 @@ function tails(manifest: BudingManifest): Handle[] {
     manifest.tail.shaftEndY = clamp(manifest.tail.shaftEndY, joints[0][0] + .01, joints[joints.length - 1][0] - .01);
     if (index === joints.length - 1) manifest.tail.root = { x, y };
   }
-  return manifest.tail.joints.map(([y, a, b], i) => ({
-    position: { x: (a + b) / 2, y }, color: tailColor, hint: `拖动移动尾骨第 ${i + 1} 节`, move: (p: PixelPoint) => move(i, p),
+  const { tail } = manifest;
+  const rows: Handle[] = tail.joints.map((joint, i) => ({
+    position: jointCenter(joint), color: tailColor,
+    hint: `尾骨第 ${i + 1} / ${tail.joints.length} 节：把这个点放在这一行尾巴的正中。`,
+    move: p => move(i, p),
   }));
+  const last = rows.at(-1)!.position;
+  if (Math.hypot(last.x - tail.root.x, last.y - tail.root.y) > 1) {
+    rows.push({ position: tail.root, color: tailColor, label: '尾根', hint: `尾根：${simpleTailLabels[2][1]}`,
+      move: p => { tail.root = p; } });
+  }
+  return rows;
 }
 
-function handles(m: BudingManifest): Handle[] {
+function handles(m: BudingManifest, preciseTail: boolean): Handle[] {
   return [
-    ...eyes(m), ...shoulders(m), ...tails(m),
+    ...eyes(m), ...shoulders(m), ...(preciseTail ? detailedTailHandles(m) : simpleTailHandles(m.tail)),
     { position: { x: m.head.center.x, y: m.head.earTopY }, color: eyeColor, hint: '拖动调整耳顶位置',
       move: p => { m.head.earTopY = Math.min(m.canvas.footY, p.y); m.head.center.x = p.x; } },
-    { position: m.tail.root, color: tailColor, hint: '拖动移动尾根', move: p => { m.tail.root = p; } },
   ];
 }
 
@@ -146,8 +217,8 @@ export class WorkshopEditor {
   pan(from: PixelPoint, to: PixelPoint) { this.viewport = panViewport(this.viewport, from, to); }
   resetView() { this.viewport = defaultViewport(); }
 
-  pickHandle(draft: BudingManifest, p: PixelPoint) {
-    return handles(draft).map(handle => ({ handle, distance: Math.hypot(handle.position.x - p.x, handle.position.y - p.y) }))
+  pickHandle(draft: BudingManifest, p: PixelPoint, preciseTail: boolean) {
+    return handles(draft, preciseTail).map(handle => ({ handle, distance: Math.hypot(handle.position.x - p.x, handle.position.y - p.y) }))
       .sort((a, b) => a.distance - b.distance).find(candidate => candidate.distance * this.screenScale < 9)?.handle;
   }
 
@@ -155,7 +226,7 @@ export class WorkshopEditor {
     return this.scale * Math.max(.1, this.canvas.clientWidth / width);
   }
 
-  private drawAnchors(m: BudingManifest) {
+  private drawAnchors(m: BudingManifest, preciseTail: boolean) {
     const ctx = this.ctx;
     ctx.lineWidth = 1.25;
     ctx.strokeStyle = eyeColor;
@@ -187,16 +258,27 @@ export class WorkshopEditor {
     for (const [y, a, b] of m.tail.joints) ctx.lineTo((a + b) / 2, y);
     ctx.stroke();
     ctx.setLineDash([]);
-    for (const handle of handles(m)) {
+    for (const handle of handles(m, preciseTail)) {
       ctx.fillStyle = handle.outline ? '#fffcf5' : handle.color;
       ctx.strokeStyle = handle.outline ? handle.color : '#fffcf5';
       ctx.lineWidth = 1.2 / this.screenScale;
-      ctx.beginPath(); ctx.arc(handle.position.x, handle.position.y, 3.5 / this.screenScale, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      const { x, y } = handle.position;
+      ctx.beginPath(); ctx.arc(x, y, (handle.label ? 4.8 : 3.5) / this.screenScale, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      if (handle.label) {
+        ctx.font = `600 ${12 / this.screenScale}px system-ui`;
+        ctx.textAlign = x > width * .85 ? 'right' : 'left';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3 / this.screenScale;
+        const labelX = x + (ctx.textAlign === 'left' ? 9 : -9) / this.screenScale;
+        ctx.strokeText(handle.label, labelX, y);
+        ctx.fillText(handle.label, labelX, y);
+        ctx.textBaseline = 'alphabetic';
+      }
     }
   }
 
   draw(doc: WorkshopDocument | null, layers: RasterLayers | undefined, mode: ViewMode, part: Part, core: keyof RasterLayers,
-    { showAnchors, dimSource, live, brush, sample }: { showAnchors: boolean; dimSource: boolean; live: boolean;
+    { showAnchors, preciseTail, dimSource, live, brush, sample }: { showAnchors: boolean; preciseTail: boolean; dimSource: boolean; live: boolean;
       brush?: { at: PixelPoint; radius: number }; sample?: PixelPoint }) {
     const ctx = this.ctx;
     ctx.setTransform(this.canvas.width / width, 0, 0, this.canvas.height / height, 0, 0);
@@ -234,7 +316,7 @@ export class WorkshopEditor {
       ctx.lineJoin = 'round';
       ctx.stroke(this.overlay.outline);
     }
-    if (showAnchors) this.drawAnchors(doc.draft);
+    if (showAnchors) this.drawAnchors(doc.draft, preciseTail);
     if (sample) {
       ctx.lineWidth = 1; ctx.strokeStyle = '#27526e';
       ctx.beginPath(); ctx.moveTo(sample.x - 5, sample.y); ctx.lineTo(sample.x + 5, sample.y);

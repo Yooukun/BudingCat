@@ -161,19 +161,21 @@ test('each painted tail keeps the hip strip joined to the foreground sweep throu
     const restTip = tail.points(0).at(-1);
     assert.notDeepEqual(restTip, previousTip);
     previousTip = restTip;
-    assert.ok(tail.points(0)[0].x < art.root.x - 12, `${id}: hip attachment is buried`);
     for (const destination of [leftEnter, rightEnter, space]) {
-      for (const amount of [0, 0.01, 0.15, 0.45, 0.60, 0.75, 0.9, 1]) {
+      for (const amount of [0.001, 0.01, 0.15, 0.25, 0.45, 0.60, 0.75, 0.9, 1]) {
         const reach = { target: destination, destination, amount };
         tail.draw({}, 0, reach, 'whole');
         tail.draw({}, 0, reach, 'root');
         tail.draw({}, 0, reach, 'front');
         const [whole, root, front] = render.mock.calls.slice(-3).map(call => call.arguments[2]);
-        assert.ok(root.length >= 4 && root.length < whole.length / 3, id);
+        assert.ok(root.length >= 4 && (amount < .25 || root.length < whole.length / 3), id);
         assert.deepEqual(root.slice(-2), front.slice(0, 2), 'the two layers share a strip at the hip');
         assert.deepEqual([...root, ...front.slice(2)], whole, 'no slice is cropped during a short press');
         const [a,b] = whole[0].target;
-        assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 18, `${id}: full-width hip`);
+        if (amount >= .25) {
+          assert.ok(tail.points(0, reach)[0].x < art.root.x - 12, `${id}: buried hip`);
+          assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 18, `${id}: full-width hip`);
+        }
         assert.ok(whole.every(face => turn(face.target) * turn(face.source) > 0), `${id}: triangle winding at ${amount}`);
         const strips = whole.filter((_, i) => i % 2 === 0);
         const last = whole.at(-1).target;
@@ -203,6 +205,39 @@ test('each painted tail keeps the hip strip joined to the foreground sweep throu
     attached.draw({}, 0, { target: leftEnter, amount: 1 }, 'front');
     const [left, right] = render.mock.calls.at(-1).arguments[2][0].target;
     assert.ok(Math.min(left.x, right.x) > hipEdge, `${id}: the front layer begins outside the painted hip`);
+  }
+});
+
+test('a resting tail preserves the raw artwork and the reach begins at its painted tip', async (t) => {
+  const { BudingTail } = await vite.ssrLoadModule('/src/budingTail.ts');
+  const { BudingRigRenderer } = await vite.ssrLoadModule('/src/budingRigRenderer.ts');
+  const { builtinSkin } = await vite.ssrLoadModule('/src/budingSkinSource.ts');
+  const render = t.mock.method(BudingRigRenderer, 'draw', () => {});
+  for (const id of ['buding', 'danjuan', 'danzai']) {
+    const art = builtinSkin(id).manifest.tail;
+    const image = { width: 840, height: 880 };
+    const original = t.mock.fn();
+    const ctx = { drawImage: original, globalAlpha: .8 };
+    const tail = new BudingTail(image, art, 2);
+    const target = { x: 100, y: 347 };
+    tail.draw(ctx, 0);
+    tail.draw(ctx, 0, { amount: 0, target }, 'root');
+    tail.draw(ctx, 0, { amount: 0, target }, 'front');
+    assert.deepEqual(original.mock.calls.map(call => call.arguments), [[image, 0, 0, 420, 440], [image, 0, 0, 420, 440]]);
+    assert.deepEqual(tail.points(0), art.joints.map(([y, l, r]) => ({ x: (l + r) / 2, y })).reverse());
+    const sway = 4;
+    tail.draw(ctx, sway);
+    const strips = render.mock.calls.at(-1).arguments[2];
+    assert.equal(strips.length, 2 * (art.joints.length + 1));
+    for (const [i, [y]] of art.joints.entries()) {
+      const { source, target: shifted } = strips[(i + 1) * 2];
+      const distance = ((art.joints.at(-1)[0] - y) / (art.joints.at(-1)[0] - art.joints[0][0])) ** 1.65 * sway;
+      assert.ok(Math.abs(shifted[0].x - source[0].x / 2 - distance) < 1e-8);
+      assert.ok(Math.abs(shifted[1].x - shifted[0].x - (source[1].x - source[0].x) / 2) < 1e-8);
+    }
+    const rest = tail.points(sway).at(-1);
+    const inMotion = tail.points(sway, { amount: .0001, target }).at(-1);
+    assert.ok(Math.hypot(rest.x - inMotion.x, rest.y - inMotion.y) < .02);
   }
 });
 
