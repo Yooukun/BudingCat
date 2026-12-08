@@ -635,8 +635,13 @@ function applyAgentBubbleStackPosition(): {
   const visible =
     !agentBubbleEl.classList.contains('hidden') && agentCompanion.getActiveSessionCount() > 0;
   const buding = isPaintedCat(settings.catBreed) || engine?.getIllustratedHeadTopPx(false) !== undefined;
+  // A native window may overhang the work area while part of the pet is
+  // still visible. Fit against the visible screen as well as the WebView.
+  const workAreaTop = (window.screen as Screen & { availTop?: number }).availTop;
+  const obscuredTop = typeof workAreaTop === 'number' && Number.isFinite(workAreaTop)
+    ? Math.max(0, workAreaTop - window.screenY) : 0;
   const stackH = buding
-    ? fitBudingAgentBubbles(agentBubbleEl, anchor, window.innerHeight)
+    ? fitBudingAgentBubbles(agentBubbleEl, anchor, window.innerHeight, obscuredTop)
     : visible ? agentBubbleEl.offsetHeight : 0;
   const topMargin = 6;
   const neededHeadroomLog = Math.max(0, Math.ceil(
@@ -2543,6 +2548,10 @@ async function bootstrap(): Promise<void> {
       fireCatTap(cx, cy);
     }, 32);
   });
+
+  void getCurrentWindow().onMoved(() => {
+    if (agentCompanion.getActiveSessionCount() > 0) scheduleAgentBubbleLayout();
+  }).catch(() => {});
 
   await listen<boolean>('budingcat-native-drag', (ev) => {
     const active = Boolean(ev.payload);

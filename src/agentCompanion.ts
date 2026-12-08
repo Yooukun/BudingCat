@@ -144,9 +144,11 @@ export function setBubbleStyle(element: HTMLElement, name: string, value: string
   if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
 }
 
-export function fitBudingAgentBubbles(element: HTMLElement, anchor: AgentBubbleAnchorResult, windowHeight: number): number {
+export function fitBudingAgentBubbles(
+  element: HTMLElement, anchor: AgentBubbleAnchorResult, windowHeight: number, obscuredTop = 0,
+): number {
   const gap = Number.parseFloat(getComputedStyle(element).rowGap) || 0;
-  const available = Math.max(0, Math.floor(windowHeight - anchor.desiredBottomPx - 6));
+  const available = Math.max(0, Math.floor(windowHeight - anchor.desiredBottomPx - 6 - obscuredTop));
   let totalHeight = 0;
   let completeHeight = 0;
   for (const child of element.children) {

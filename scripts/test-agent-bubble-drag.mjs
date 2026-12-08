@@ -33,6 +33,13 @@ test('a partial apron shows only whole bubble rows, while native still requests 
     assert.equal(styles.get('--agent-bubble-bottom'), '100px');
     assert.deepEqual(rows.map(row => row.clipped), clipped);
   }
+  // Windows can move the window itself above the working area. A row can
+  // fit in the WebView and still cross the top edge of the visible screen.
+  for (const [obscured, height, clipped] of [[45, '0px', [true, true]], [25, '24px', [false, true]], [0, '53px', [false, false]]]) {
+    assert.equal(fitBudingAgentBubbles(element, { desiredBottomPx: 100 }, 159, obscured), 53);
+    assert.equal(styles.get('--agent-bubble-max-height'), height);
+    assert.deepEqual(rows.map(row => row.clipped), clipped);
+  }
 });
 
 const main = await readFile(new URL('../src/main.ts', import.meta.url), 'utf8');
@@ -55,7 +62,7 @@ function nativeHarness() {
   const calls = [];
   const style = { setProperty() {}, removeProperty() {} };
   const context = {
-    isTauriRuntime: true, window: { innerWidth: 240, innerHeight: 370, clearTimeout() {} },
+    isTauriRuntime: true, window: { innerWidth: 240, innerHeight: 370, screenY: 0, screen: { availTop: 0 }, clearTimeout() {} },
     document: { documentElement: { style } },
     petStageEl: { clientWidth: 240, clientHeight: 370 }, treatHudPillEl: null,
     agentBubbleEl: { dataset: {}, classList: { contains: () => false } },
