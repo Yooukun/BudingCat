@@ -72,7 +72,7 @@ export class BudingActor {
   private installedDensity = 0;
   private revision = 0;
   private disposed = false;
-  private readonly tailArt: BudingManifest['tail'];
+  private tailArt: BudingManifest['tail'];
   private rig?: BudingRig;
   private tail?: BudingTail;
   private status: AgentStatusKind = 'idle';
@@ -110,12 +110,25 @@ export class BudingActor {
       wideTablet: manifest.arms.wideTablet && { x: manifest.arms.wideTablet.x * scale, y: manifest.arms.wideTablet.y * scale },
       typingSpan: manifest.arms.typingSpan === undefined ? undefined : manifest.arms.typingSpan * scale,
     };
-    this.tailArt = {
-      ...manifest.tail, root: position(manifest.tail.root),
-      shaftEndY: manifest.tail.shaftEndY * scale + y,
-      joints: manifest.tail.joints.map(([row, l, r]) => [row * scale + y, l * scale + x, r * scale + x]),
-    };
+    this.tailArt = this.normalizeTail(manifest.tail);
     this.ready = this.setTextureScale(density);
+  }
+
+  private normalizeTail(tail: BudingManifest['tail']): BudingManifest['tail'] {
+    const { position, scale, x, y } = actorSpace(this.source.manifest);
+    return {
+      ...tail, root: position(tail.root),
+      shaftEndY: tail.shaftEndY * scale + y,
+      joints: tail.joints.map(([row, l, r]) => [row * scale + y, l * scale + x, r * scale + x]),
+    };
+  }
+
+  setTailRig(tail: BudingManifest['tail']): void {
+    this.tailArt = this.normalizeTail(tail);
+    if (!this.textures[3]) return;
+    this.tail?.dispose();
+    this.tail = new BudingTail(this.textures[3], this.tailArt, this.installedDensity, this.torso);
+    this.onUpdate();
   }
 
   async setTextureScale(density: number): Promise<void> {

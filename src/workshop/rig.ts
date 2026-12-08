@@ -1,3 +1,4 @@
+import { medianRadius, tailAlphaRun } from '../tailProfile';
 import { ACTOR_SPACE, parseBudingManifest, type BudingEye, type BudingManifest } from '../budingSkin';
 import { alphaBounds, clamp, getColor, hexColor, inpaintPatches, raster, type Color, type PixelPoint, type Raster } from './raster';
 
@@ -13,6 +14,19 @@ const LAYER_PATHS = { torso: 'layers/torso.png', leftArm: 'layers/left_arm.png',
 const armRadii = [15, 17, 17, 15, 13, 12, 13, 14, 13];
 const stripWidth = 64, stripHeight = 160;
 type Joint = BudingManifest['tail']['joints'][number];
+
+export function subdivideTailJoints(joints: readonly Joint[], subdivisions: number): Joint[] {
+  const rows: Joint[] = [joints[0]];
+  for (let i = 1; i < joints.length; i++) {
+    const [a, b] = [joints[i - 1], joints[i]];
+    for (let step = 1; step < subdivisions; step++) {
+      const t = step / subdivisions;
+      rows.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
+    }
+    rows.push(b);
+  }
+  return rows;
+}
 
 export function safeSkinId(value: string): string {
   const id = value.normalize('NFKD').toLowerCase().replace(/[^a-z0-9_-]+/g, '-')
@@ -148,7 +162,7 @@ export function guessManifest(image: Raster, id: string, name: string): { manife
     arms: { left: arm(-1), right: arm(1), shoulderBlend: 8, deskSpread: [1, 1], gamepadSpread: 6,
       leanBias: 21, wideLeanBias: 32, leanAngle: .05, tabletYOffset: 0,
       wideMouse: { x: -11, y: -22 }, wideTablet: { x: -10, y: -40 } },
-    tail: { root: point((last[1] + last[2]) / 2, last[0]), joints: inferred.joints,
+    tail: { root: point((last[1] + last[2]) / 2, last[0]), joints: subdivideTailJoints(inferred.joints, 4),
       shaftEndY: inferred.joints[inferred.joints.length - 2][0], frontThreshold: .25 },
     layers: { ...LAYER_PATHS }, preview: 'preview.png',
   };
@@ -299,27 +313,26 @@ function coverPaws(image: Raster, masks: Masks, manifest: BudingManifest) {
   return hole;
 }
 
-function expandTailRows(image: Raster, manifest: BudingManifest) {
-  const bounds = alphaBounds(image, 12);
-  if (!bounds) return;
-  const chain = manifest.tail.joints;
-  const start = Math.max(0, bounds.top - 1), stop = Math.min(image.height, bounds.bottom + 1);
-  const count = Math.min(30, Math.max(4, Math.ceil(bounds.height / 6)));
-  const joints: Joint[] = [];
-  for (let i = 0; i < count; i++) {
-    const y = start + (stop - start) * i / (count - 1);
-    const span = tailSpan(chain, clamp(y, chain[0][0], chain[chain.length - 1][0]))!;
-    const middle = (span[0] + span[1]) / 2;
-    let radius = (span[1] - span[0]) / 2;
-    for (let sy = Math.max(0, Math.round(y) - 3); sy <= Math.min(image.height - 1, y + 3); sy++) {
-      for (let x = bounds.left; x <= bounds.right; x++) if (image.data[(sy * image.width + x) * 4 + 3] > 10) {
-        radius = Math.max(radius, Math.abs(x - middle) + 2);
-      }
-    }
-    joints.push([y, Math.max(0, middle - radius), Math.min(image.width, middle + radius)]);
-  }
-  manifest.tail.joints = joints;
-  manifest.tail.shaftEndY = clamp(manifest.tail.shaftEndY, start + .1, stop - .1);
+function fitTailWidths(image: Raster, manifest: BudingManifest) {
+  const rows = manifest.tail.joints;
+  const tipY = rows[0][0], shaftY = manifest.tail.shaftEndY;
+  const span = shaftY - tipY;
+  const samples = rows.map(([y, left, right]) => {
+    const center = (left + right) * .5;
+    return { y, center, width: right - left, run: tailAlphaRun(image, center, y) };
+  });
+  const shaft = samples.filter(({ y }) => y >= tipY + span * .38 && y <= tipY + span * .88);
+  const typical = medianRadius(shaft.map(({ run }) => run ? (run[1] - run[0]) * .5 : 0),
+    medianRadius(shaft.map(({ width }) => width * .5), 10));
+  // Keep the authored centerline and the original mask. Widths describe the
+  // material at the bone, so a painted curl to one side cannot double them.
+  manifest.tail.joints = samples.map(({ y, center, width, run }) => {
+    const radius = run ? (run[1] - run[0]) * .5 : width * .5;
+    const t = clamp((y - tipY) / (span * .35), 0, 1);
+    const maxRadius = typical * (1.05 + .32 * t);
+    const half = Math.min(center, image.width - center, clamp(radius, .1, maxRadius));
+    return [y, center - half, center + half];
+  });
 }
 
 export function splitLayers(image: Raster, draft: BudingManifest, masks: Masks, fallback: Fallback):
@@ -368,6 +381,6 @@ export function splitLayers(image: Raster, draft: BudingManifest, masks: Masks, 
       }
     }
   }
-  if (!fallback.tail) expandTailRows(tail, manifest);
+  if (!fallback.tail) fitTailWidths(tail, manifest);
   return { manifest, rest, layers: { torso, leftArm: arms[0], rightArm: arms[1], tail } };
 }

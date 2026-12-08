@@ -1,5 +1,6 @@
 import { ACTOR_SPACE, type BudingManifest } from './budingSkin';
 import { BudingRigRenderer, type MeshFace } from './budingRigRenderer';
+import { medianRadius, tailAlphaRun } from './tailProfile';
 import { releaseCanvas } from './renderPerformance';
 import type { BudingPoint } from './budingTexture';
 
@@ -94,9 +95,19 @@ function crossingSections(edges: readonly BudingPoint[][]): Set<number> {
 
 type TailMesh = { points: BudingPoint[]; faces: MeshFace[]; seam: number };
 
+const tailPixels = new WeakMap<HTMLCanvasElement, ImageData>();
+
+function readTailPixels(image: HTMLCanvasElement) {
+  const cached = tailPixels.get(image);
+  if (cached) return cached;
+  const pixels = image.getContext?.('2d')?.getImageData(0, 0, image.width, image.height);
+  if (pixels) tailPixels.set(image, pixels);
+  return pixels;
+}
+
 function paintedBounds(image: HTMLCanvasElement, rows: TailManifest['joints']) {
   const { width, height } = ACTOR_SPACE;
-  const rgba = image.getContext?.('2d')?.getImageData(0, 0, image.width, image.height).data;
+  const rgba = readTailPixels(image)?.data;
   let left = image.width, right = 0, top = image.height, bottom = 0;
   if (rgba) {
     for (let y = 0; y < image.height; y++) {
@@ -143,6 +154,7 @@ export class BudingTail {
   private readonly side: 1 | -1;
   private readonly rootInset: number;
   private readonly rootRadius: number;
+  private readonly activeRadii: number[];
   private readonly rest: BudingPoint[];
   private readonly texture: Row[];
   private readonly capDepth: number;
@@ -168,8 +180,17 @@ export class BudingTail {
     };
     this.capDepth = Math.min(8, rows[1][0] - tipY);
     const contactY = tipY + this.capDepth;
+    const pixels = readTailPixels(image);
+    const sx = image.width / ACTOR_SPACE.width, sy = image.height / ACTOR_SPACE.height;
+    const paintedRun = ([y, lo, hi]: Row) => pixels && tailAlphaRun(pixels, (lo + hi) * .5 * sx, y * sy);
+    const shaftLength = art.shaftEndY - tipY;
+    const shaftSamples = Array.from({ length: 11 }, (_, i) => sampleRow(tipY + shaftLength * (.38 + .49 * i / 10)));
+    const shaftRadius = medianRadius(shaftSamples.map(row => {
+      const run = paintedRun(row);
+      return run ? (run[1] - run[0]) / (2 * sx) : (row[2] - row[1]) * .5;
+    }), 10);
     const shaft = sampleRow(art.shaftEndY);
-    this.rootRadius = (shaft[2] - shaft[1]) * .5;
+    this.rootRadius = Math.max(shaftRadius * .80, Math.min((shaft[2] - shaft[1]) * .5, shaftRadius * 1.2));
     this.side = art.root.x >= ACTOR_SPACE.centerX ? 1 : -1;
     this.rootInset = Math.min(35, Math.max(12, this.rootRadius * 1.4 + 5));
     this.hipEdge = torsoSide(torso, art.root.y, this.side);
@@ -193,6 +214,18 @@ export class BudingTail {
       return sampleRow(sourceY);
     });
     this.texture.push(sampleRow(tipY + this.capDepth * .5), rows[0]);
+    // A transverse curl can be much longer than it is thick. Fit the
+    // connected painted run into the mesh instead of widening its geometry.
+    this.activeRadii = this.texture.map(([y, left, right], i) => {
+      const fromTip = y - tipY;
+      const limit = shaftRadius * mix(1.06, 1.35, unit(fromTip / (shaftLength * .40)));
+      const cap = Math.max(.12, Math.sqrt(1 - (1 - unit(fromTip / Math.max(this.capDepth, shaftRadius * .86))) ** 2));
+      const run = fromTip < shaftLength * .40 ? paintedRun(this.texture[i]) : undefined;
+      if (run && (Math.max(right - left, (run[1] - run[0]) / sx) > 2 * limit)) {
+        this.texture[i] = [y, run[0] / sx, run[1] / sx];
+      }
+      return Math.min((right - left) * .5, limit * cap);
+    });
     this.idleBounds = paintedBounds(image, rows);
     const { left, right, top, bottom } = this.idleBounds;
     this.idleTexture = this.rest.map((_, i) => [mix(bottom, tipY, i / sections), left, right]);
@@ -304,7 +337,7 @@ export class BudingTail {
       const norm = Math.hypot(x, y);
       return norm > 1e-6 ? { x: x / norm, y: y / norm } : next;
     });
-    const radii = this.texture.map(([, left, right]) => (right - left) * .5);
+    const radii = this.activeRadii.slice();
     // Bound the offset by the local bend radius. This keeps the inner edge
     // moving forward through each cross-section, even on thick DIY rigs.
     for (let i = 1; i <= count; i++) {

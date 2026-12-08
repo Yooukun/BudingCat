@@ -54,7 +54,7 @@ let busy = false;
 let sliderStart: { id: string; document: WorkshopDocument } | undefined;
 let archive: { document: WorkshopDocument; skin: SkinArchive; bytes: Uint8Array } | undefined;
 let edit: { pointerId: number; last?: PixelPoint; origin: PixelPoint; move?: (p: PixelPoint) => void; hint?: string;
-  before: WorkshopDocument; cloneSource?: Raster } | undefined;
+  before: WorkshopDocument; cloneSource?: Raster; tail?: boolean } | undefined;
 let pan: { pointerId: number; last: PixelPoint; temporary: boolean } | undefined;
 let spaceHeld = false;
 let selectedEye: 0 | 1 = 0;
@@ -452,6 +452,7 @@ function startStroke(event: PointerEvent) {
   const next = maskBrush ? beginMaskStroke(doc, part) : { ...doc };
   let move: ((p: PixelPoint) => void) | undefined;
   let hint: string | undefined;
+  let tail: boolean | undefined;
   let cloneSource: Raster | undefined;
   if (tool === 'anchor') {
     if (!input('show-anchors').checked) return;
@@ -459,6 +460,7 @@ function startStroke(event: PointerEvent) {
     const handle = editor.pickHandle(next.draft, at, input('precise-tail').checked);
     if (!handle) return;
     hint = handle.hint;
+    tail = handle.tail;
     const offset = { x: handle.position.x - at.x, y: handle.position.y - at.y };
     move = p => handle.move(clampToArtboard({ x: p.x + offset.x, y: p.y + offset.y }));
   } else if (tool === 'stamp' || tool === 'blend') {
@@ -476,7 +478,7 @@ function startStroke(event: PointerEvent) {
   clearTimeout(previewTimer);
   revision++;
   doc = next;
-  edit = { pointerId: event.pointerId, last: at, origin: at, before, move, hint, cloneSource };
+  edit = { pointerId: event.pointerId, last: at, origin: at, before, move, hint, cloneSource, tail };
   toolHint();
   canvas.setPointerCapture(event.pointerId);
   if (!move) brush(at);
@@ -500,7 +502,10 @@ function changeStroke(event: PointerEvent) {
     ? editor.pickHandle(doc.draft, cursor, input('precise-tail').checked) : undefined;
   toolHint(handle?.hint);
   if (edit) {
-    if (edit.move) edit.move(at);
+    if (edit.move) {
+      edit.move(at);
+      if (edit.tail) previewTailDirty = true;
+    }
     else if (cursor) {
       const last = edit.last ?? at;
       const distance = Math.hypot(last.x - at.x, last.y - at.y);
@@ -514,10 +519,17 @@ function changeStroke(event: PointerEvent) {
   queueDraw();
 }
 
+let previewTailDirty = false;
+
 function queueDraw() {
   if (!queued) {
     queued = true;
-    requestAnimationFrame(() => { queued = false; draw(); });
+    requestAnimationFrame(() => {
+      queued = false;
+      if (previewTailDirty && doc) preview.adjustTail(doc.draft.id, doc.draft.tail);
+      previewTailDirty = false;
+      draw();
+    });
   }
 }
 
@@ -530,6 +542,7 @@ function finishStroke(event: PointerEvent) {
   if (edit?.pointerId !== event.pointerId) return;
   const before = edit.before;
   const moved = Boolean(edit.move);
+  const tailMoved = edit.tail;
   edit = undefined;
   if (!doc) return;
   if (!alphaBounds(doc.source)) {
@@ -537,7 +550,7 @@ function finishStroke(event: PointerEvent) {
     status('这笔清空了角色，已保留笔画前的图像。', true);
     return;
   }
-  if (moved) finishAnchorMove(doc, before);
+  if (moved) finishAnchorMove(doc, before, tailMoved);
   history.capture(before);
   refresh(); draw(); schedule();
 }

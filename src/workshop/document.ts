@@ -37,8 +37,8 @@ export function beginMaskStroke(doc: WorkshopDocument, part: Part): WorkshopDocu
     structured: false, split: true, repaired: undefined };
 }
 
-export function finishAnchorMove(doc: WorkshopDocument, previous: WorkshopDocument): void {
-  if (doc.structured || doc.split) return;
+export function finishAnchorMove(doc: WorkshopDocument, previous: WorkshopDocument, tailMoved = false): void {
+  if (doc.structured || doc.split || tailMoved) return;
   doc.masks = guessMasks(doc.source, doc.draft);
   if (doc.fallback.tail && !previous.masks.tail.some(Boolean)) doc.masks.tail.fill(0);
 }

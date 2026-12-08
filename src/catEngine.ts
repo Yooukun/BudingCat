@@ -4,7 +4,7 @@ import { BudingRigRenderer } from './budingRigRenderer';
 import { DEFAULT_DESK_SKINS, type ResolvedDeskSkins } from './deskSkins';
 import { BudingActor } from './budingActor';
 import { BudingHandover, HANDOVER_TRAVEL, type HandoverFrame } from './budingHandover';
-import { deskReachOffset } from './budingSkin';
+import { deskReachOffset, type BudingManifest } from './budingSkin';
 import { DEFAULT_BUILTIN_CATS } from './catSkins';
 import { resolvePackSkin } from './budingSkinSource';
 import { adaptLegacyCharacter } from './legacyCharacter';
@@ -969,6 +969,10 @@ export class BudingCatEngine {
 
   public getLogicalSize(): { w: number; h: number } {
     return { w: this.logicalW, h: this.logicalH };
+  }
+
+  public setPreviewTailRig(id: string, tail: BudingManifest['tail']): void {
+    if (this.embedded && this.buding?.id === id) this.buding.setTailRig(tail);
   }
 
   public setTailKeyConfig(mode: TailKeyMode, keyIds: readonly string[]): void {

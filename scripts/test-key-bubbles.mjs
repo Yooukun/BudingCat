@@ -273,3 +273,38 @@ test('explicit anger and the third tail poke share one yowl without overlap', as
   engine.triggerCrossDemo();
   assert.equal(sound.mock.callCount(), 6);
 });
+
+test('a transverse curl cannot turn into a wide fan during Enter reach or a thump', async (t) => {
+  const { BudingTail } = await vite.ssrLoadModule('/src/budingTail.ts');
+  const { tailAlphaRun } = await vite.ssrLoadModule('/src/tailProfile.ts');
+  const { builtinSkin } = await vite.ssrLoadModule('/src/budingSkinSource.ts');
+  const { BudingRigRenderer } = await vite.ssrLoadModule('/src/budingRigRenderer.ts');
+  const render = t.mock.method(BudingRigRenderer, 'draw', () => {});
+  const image = { width: 420, height: 440, data: new Uint8ClampedArray(420 * 440 * 4) };
+  image.getContext = () => ({ getImageData: () => image });
+  for (let y = 116; y <= 285; y++) {
+    const curl = y < 149;
+    for (let x = curl ? 262 : 312; x < 344; x++) image.data[(y * 420 + x) * 4 + 3] = 255;
+    if (curl) for (let x = 360; x < 380; x++) image.data[(y * 420 + x) * 4 + 3] = 255;
+  }
+  assert.deepEqual(tailAlphaRun(image, 320, 120), [262, 344]);
+  assert.equal(tailAlphaRun(image, 356, 120), undefined);
+  const art = { ...builtinSkin('buding').manifest.tail, root: { x: 328, y: 285 }, shaftEndY: 240,
+    joints: Array.from({ length: 25 }, (_, i) => {
+      const y = 116 + i * 7;
+      return y < 149 ? [y, 280, 376] : [y, 312, 344];
+    }) };
+  const tail = new BudingTail(image, art, 1);
+  for (const reach of [{ target: { x: 98, y: 354 }, amount: 1 },
+    { target: { x: 365, y: 330 }, amount: 1, cue: 'thump' }]) {
+    tail.draw({}, 0, reach);
+    const faces = render.mock.calls.at(-1).arguments[2];
+    const strips = faces.filter((_, i) => i % 2 === 0).slice(-8);
+    const widths = strips.map(({ target: [a, b] }) => Math.hypot(a.x - b.x, a.y - b.y));
+    assert.ok(Math.max(...widths) <= 41, 'tip stays close to the 32px shaft');
+    assert.ok(widths.at(-1) < widths[0], 'tip tapers into a cap');
+    for (const { source: [a, b] } of strips) {
+      assert.ok(Math.min(a.x, b.x) >= 262 && Math.max(a.x, b.x) <= 344, 'UV does not bridge to the separate paint');
+    }
+  }
+});

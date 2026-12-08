@@ -18,39 +18,66 @@ const { defaultViewport, zoomViewport, panViewport, viewportPoint, worldPoint, o
 const { DocumentHistory, assembly, replaceLayer, decodeLayerPng, beginMaskStroke,
   finishAnchorMove, setLidColor, clipboardImage } = await server.ssrLoadModule('/src/workshop/document.ts');
 
-const { MASK_COLORS, simpleTailHandles } = await server.ssrLoadModule('/src/workshop/editor.ts');
+const { MASK_COLORS, tailHandles } = await server.ssrLoadModule('/src/workshop/editor.ts');
 
-test('three tail controls preserve the original widths and apply quadratic displacement with a valid shaft', async () => {
+test('three and five tail controls move smoothly, preserving widths and valid row order', async () => {
   const { builtinSkin } = await server.ssrLoadModule('/src/budingSkinSource.ts');
+  const labels = ['尾尖', '上弯', '尾中', '下弯', '尾根'];
   for (const id of ['buding', 'danjuan', 'danzai']) {
     const original = builtinSkin(id).manifest;
-    for (const index of [0, 1, 2]) {
-      const manifest = structuredClone(original);
-      const tail = manifest.tail;
-      const handles = simpleTailHandles(tail);
-      assert.deepEqual(handles.map(handle => handle.label), ['尾尖', '尾中', '尾根']);
-      assert.equal(handles[0].hint, '尾尖：放在尾巴最末端，决定伸尾拍键的落点。');
-      const p = handles[index].position;
-      handles[index].move({ x: p.x + 8, y: p.y + 6 });
-      const edited = simpleTailHandles(tail);
-      assert.ok(Math.abs(edited[index].position.x - p.x - 8) < 1e-8);
-      assert.ok(Math.abs(edited[index].position.y - p.y - 6) < 1e-8);
-      for (const other of [0, 1, 2].filter(i => i !== index)) {
-        assert.ok(Math.hypot(edited[other].position.x - handles[other].position.x,
-          edited[other].position.y - handles[other].position.y) < 1e-8);
+    for (const precise of [false, true]) {
+      const count = precise ? 5 : 3;
+      for (let index = 0; index < count; index++) {
+        const manifest = structuredClone(original), tail = manifest.tail;
+        const handles = tailHandles(tail, precise), p = handles[index].position;
+        assert.deepEqual(handles.map(handle => handle.label), precise ? labels : [labels[0], labels[2], labels[4]]);
+        assert.equal(handles[0].hint, '尾尖：放在尾巴最末端，决定伸尾拍键的落点。');
+        handles[index].move({ x: p.x + 12, y: p.y + 9 });
+        const edited = tailHandles(tail, precise);
+        assert.deepEqual(edited[index].position, { x: p.x + 12, y: p.y + 9 });
+        const before = original.tail.joints;
+        const controlIndex = i => Math.round((before.length - 1) * i / (count - 1));
+        const moved = tail.joints.map((row, i) => {
+          assert.ok(Math.abs(row[2] - row[1] - (before[i][2] - before[i][1])) < 1e-8);
+          const dx = row[1] - before[i][1];
+          assert.ok(dx >= 0 && dx <= 12, 'no reverse displacement');
+          if (precise && (i < controlIndex(index - 1) || i > controlIndex(index + 1))) assert.equal(dx, 0);
+          return dx;
+        });
+        const center = controlIndex(index);
+        assert.ok(moved.slice(1).every((dx, i) => i < center ? dx >= moved[i] : dx <= moved[i]));
+        assert.equal(parseBudingManifest(manifest).tail.joints.length, before.length);
+        handles[index].move({ x: -900, y: 900 });
+        assert.equal(parseBudingManifest(manifest).tail.joints.length, before.length);
       }
-      assert.notEqual(tail.shaftEndY, original.tail.shaftEndY);
-      const before = original.tail.joints;
-      const moved = tail.joints.map((row, i) => {
-        assert.ok(Math.abs(row[2] - row[1] - (before[i][2] - before[i][1])) < 1e-8);
-        return row[1] - before[i][1];
-      });
-      const slopes = moved.slice(1).map((x, i) => (x - moved[i]) / (before[i + 1][0] - before[i][0]));
-      const curvature = slopes.slice(1).map((x, i) => (x - slopes[i]) / (before[i + 2][0] - before[i][0]));
-      assert.ok(curvature.every(value => Math.abs(value - curvature[0]) < 1e-8));
-      assert.equal(parseBudingManifest(manifest).tail.joints.length, before.length);
-      handles[index].move({ x: -900, y: 900 });
-      assert.equal(parseBudingManifest(manifest).tail.joints.length, before.length);
+    }
+  }
+});
+
+test('assembly preserves edited tail centers for both loose artwork and structured imports', () => {
+  const image = raster(420, 440);
+  for (let y = 110; y < 318; y++) for (let x = 123; x < 287; x++) put(image, x, y, [134, 88, 50, 255]);
+  for (let y = 160; y < 309; y++) for (let x = 300; x < (y < 190 ? 390 : 328); x++) put(image, x, y, [244, 232, 206, 255]);
+  const draft = guessManifest(image, 'calico', '三花猫').manifest, masks = guessMasks(image, draft);
+  const before = { source: image, draft, masks, fallback: { paws: false, tail: false }, extras: {} };
+  for (const imported of [false, true]) {
+    const doc = imported ? { ...before, ...assembly(before), structured: true } : before;
+    const next = { ...doc, draft: structuredClone(doc.manifest ?? doc.draft) };
+    const handle = tailHandles(next.draft.tail)[1];
+    handle.move({ x: handle.position.x + 18, y: handle.position.y - 12 });
+    finishAnchorMove(next, doc, true);
+    assert.equal(next.masks, doc.masks);
+    const { tail } = parseBudingManifest(assembly(next).manifest);
+    assert.equal(tail.joints.length, next.draft.tail.joints.length);
+    assert.deepEqual(tail.root, next.draft.tail.root);
+    assert.equal(tail.shaftEndY, next.draft.tail.shaftEndY);
+    for (const [i, [y, l, r]] of tail.joints.entries()) {
+      const [oldY, oldL, oldR] = next.draft.tail.joints[i];
+      assert.equal(y, oldY);
+      assert.ok(Math.abs(l + r - oldL - oldR) < 1e-8);
+    }
+    if (!imported) {
+      assert.ok(tail.joints[1][2] - tail.joints[1][1] < 38, 'transverse tip width uses shaft thickness');
     }
   }
 });

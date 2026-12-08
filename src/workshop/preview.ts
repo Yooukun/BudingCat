@@ -1,3 +1,4 @@
+import type { BudingManifest } from '../budingSkin';
 import { BudingRigRenderer } from '../budingRigRenderer';
 import { catAudio } from '../audio';
 import { BudingCatEngine } from '../catEngine';
@@ -43,6 +44,10 @@ export class WorkshopPreview {
       builtin: false, skinPack: asSkinData(archive) };
     await this.engine.setCatAppearance(this.current.id, this.current, false);
     if (!this.disposed && this.active !== 'handover') await this.play(this.active);
+  }
+
+  adjustTail(id: string, tail: BudingManifest['tail']) {
+    if (!this.disposed) this.engine.setPreviewTailRig(id, tail);
   }
 
   blink() { if (!this.disposed) this.engine.triggerBlinkDemo(); }

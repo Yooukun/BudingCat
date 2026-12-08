@@ -2,7 +2,7 @@ import type { Raster } from './raster';
 import { releaseCanvas } from '../renderPerformance';
 import { ACTOR_SPACE, type BudingManifest } from '../budingSkin';
 import { asCanvas, type WorkshopDocument } from './document';
-import { PARTS, type Part, type RasterLayers } from './rig';
+import { PARTS, subdivideTailJoints, type Part, type RasterLayers } from './rig';
 import { clamp, raster, type PixelPoint } from './raster';
 import { defaultViewport, panViewport, viewportPoint, worldPoint, zoomViewport } from './viewport';
 
@@ -13,6 +13,7 @@ interface Handle {
   hint: string;
   label?: string;
   outline?: boolean;
+  tail?: boolean;
   move: (next: PixelPoint) => void;
 }
 const { width, height } = ACTOR_SPACE;
@@ -82,90 +83,56 @@ function jointCenter([y, left, right]: Joint): PixelPoint {
   return { x: (left + right) / 2, y };
 }
 
-const simpleTailLabels = [
+const tailLabels = [
   ['尾尖', '放在尾巴最末端，决定伸尾拍键的落点。'],
-  ['尾中', '放在尾巴明显弯曲的地方，拖这里可以顺整条尾巴的弧度。'],
+  ['上弯', '放在靠近尾尖的弯段中间，只修这一带的弧度。'],
+  ['尾中', '放在尾巴中段，拖这里可以调整整条尾巴的弧度。'],
+  ['下弯', '放在靠近尾根的弯段中间，只修这一带的弧度。'],
   ['尾根', '放在尾巴和屁股相接的地方，决定尾巴从哪里长出来。'],
 ] as const;
 
-function limitDelta(delta: number, constraints: readonly (readonly [weight: number, min: number, max: number])[]) {
-  let low = -Infinity, high = Infinity;
-  for (const [weight, min, max] of constraints) {
-    if (Math.abs(weight) < 1e-12) continue;
-    low = Math.max(low, (weight > 0 ? min : max) / weight);
-    high = Math.min(high, (weight > 0 ? max : min) / weight);
-  }
-  return clamp(delta, low, high);
-}
-
-export function simpleTailHandles(tail: Tail): Handle[] {
-  const { joints, root, shaftEndY } = tail;
-  const first = joints[0], mid = joints[Math.floor((joints.length - 1) / 2)], last = joints.at(-1)!;
-  const length = last[0] - first[0];
-  const m = (mid[0] - first[0]) / length;
-  const centers = [jointCenter(first), jointCenter(mid), root];
-  return simpleTailLabels.map(([label, explanation], i) => ({
-    position: centers[i], color: tailColor, label, hint: `${label}：${explanation}`,
-    move(p) {
-      // Evaluate a quadratic Bézier displacement through the three visible
-      // points and apply it to the existing curve so subtle curls survive.
-      const a = Number(i === 0), b = Number(i === 2);
-      const control = (Number(i === 1) - (1 - m) ** 2 * a - m ** 2 * b) / (2 * m * (1 - m));
-      const swing = (y: number) => {
-        const t = (y - first[0]) / length, u = 1 - t;
-        return u * u * a + 2 * u * t * control + t * t * b;
-      };
-      const weights = joints.map(([y]) => swing(y));
-      const dx = limitDelta(p.x - centers[i].x, [
-        ...joints.map(([, left, right], j) => [weights[j], -left, width - right] as const),
-        [b, -root.x, width - root.x],
-      ]);
-      const dy = limitDelta(p.y - centers[i].y, [
-        ...joints.map(([y], j) => [weights[j], -y, height - y] as const),
-        ...joints.slice(1).map(([y], j) => {
-          const gap = y - joints[j][0];
-          return [weights[j + 1] - weights[j], Math.min(.1, gap) - gap, Infinity] as const;
-        }),
-        [b, -root.y, height - root.y],
-      ]);
-      tail.joints = joints.map(([y, left, right], j) => [y + weights[j] * dy, left + weights[j] * dx, right + weights[j] * dx]);
-      if (i === 2) tail.root = { x: root.x + dx, y: root.y + dy };
-      const min = tail.joints[0][0], max = tail.joints.at(-1)![0];
-      const margin = Math.min(.01, (max - min) / 3);
-      tail.shaftEndY = clamp(shaftEndY + swing(shaftEndY) * dy, min + margin, max - margin);
-    },
-  }));
-}
-
-function detailedTailHandles(manifest: BudingManifest): Handle[] {
-  function move(index: number, p: PixelPoint) {
-    const joints = manifest.tail.joints.map(row => [...row] as [number, number, number]);
-    const [oldY, left, right] = joints[index], half = (right - left) / 2;
-    const previous = index > 0 ? joints[index - 1][0] + 1 : 0;
-    const next = index + 1 < joints.length ? joints[index + 1][0] - 1 : height;
-    const x = clamp(p.x, half, width - half), y = next >= previous ? clamp(p.y, previous, next) : oldY;
-    joints[index] = [y, x - half, x + half];
-    manifest.tail.joints = joints;
-    manifest.tail.shaftEndY = clamp(manifest.tail.shaftEndY, joints[0][0] + .01, joints[joints.length - 1][0] - .01);
-    if (index === joints.length - 1) manifest.tail.root = { x, y };
-  }
-  const { tail } = manifest;
-  const rows: Handle[] = tail.joints.map((joint, i) => ({
-    position: jointCenter(joint), color: tailColor,
-    hint: `尾骨第 ${i + 1} / ${tail.joints.length} 节：把这个点放在这一行尾巴的正中。`,
-    move: p => move(i, p),
-  }));
-  const last = rows.at(-1)!.position;
-  if (Math.hypot(last.x - tail.root.x, last.y - tail.root.y) > 1) {
-    rows.push({ position: tail.root, color: tailColor, label: '尾根', hint: `尾根：${simpleTailLabels[2][1]}`,
-      move: p => { tail.root = p; } });
-  }
-  return rows;
+export function tailHandles(tail: Tail, precise = false): Handle[] {
+  const { root, shaftEndY } = tail;
+  const joints = tail.joints.length < 5 ? subdivideTailJoints(tail.joints, 2) : tail.joints;
+  const last = joints.length - 1;
+  const indices = (precise ? [0, 1, 2, 3, 4] : [0, 2, 4]).map(i => Math.round(last * i / 4));
+  const centers = indices.map(i => jointCenter(joints[i]));
+  return indices.map((index, i) => {
+    const [label, explanation] = tailLabels[precise ? i : i * 2];
+    const center = centers[i], position = index === last ? root : center;
+    const start = centers[precise ? Math.max(0, i - 1) : 0].y;
+    const end = centers[precise ? Math.min(centers.length - 1, i + 1) : centers.length - 1].y;
+    const weight = (y: number) => {
+      if (y === center.y) return 1;
+      const span = y < center.y ? center.y - start : end - center.y;
+      const t = span > 0 ? clamp(1 - Math.abs(y - center.y) / span, 0, 1) : 0;
+      return t * t * (3 - 2 * t);
+    };
+    return {
+      position, color: tailColor, label, tail: true, hint: `${label}：${explanation}`,
+      move(p: PixelPoint) {
+        const half = (joints[index][2] - joints[index][1]) / 2;
+        const dx = clamp(p.x - position.x, Math.max(half - center.x, -position.x),
+          Math.min(width - half - center.x, width - position.x));
+        // A smoothstep has maximum slope 1.5. Bound the vertical motion
+        // against the fixed control points so rows stay strictly ordered.
+        const dy = clamp(p.y - position.y,
+          Math.max(-position.y, -center.y, start < center.y ? -(center.y - start) * .65 : -Infinity),
+          Math.min(height - position.y, height - center.y, end > center.y ? (end - center.y) * .65 : Infinity));
+        tail.joints = joints.map(([y, left, right]) => {
+          const w = weight(y), shift = clamp(w * dx, -left, width - right);
+          return [y + w * dy, left + shift, right + shift];
+        });
+        tail.root = index === last ? { x: root.x + dx, y: root.y + dy } : root;
+        tail.shaftEndY = shaftEndY + weight(shaftEndY) * dy;
+      },
+    };
+  });
 }
 
 function handles(m: BudingManifest, preciseTail: boolean): Handle[] {
   return [
-    ...eyes(m), ...shoulders(m), ...(preciseTail ? detailedTailHandles(m) : simpleTailHandles(m.tail)),
+    ...eyes(m), ...shoulders(m), ...tailHandles(m.tail, preciseTail),
     { position: { x: m.head.center.x, y: m.head.earTopY }, color: eyeColor, hint: '拖动调整耳顶位置',
       move: p => { m.head.earTopY = Math.min(m.canvas.footY, p.y); m.head.center.x = p.x; } },
   ];

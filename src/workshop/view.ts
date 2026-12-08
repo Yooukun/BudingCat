@@ -10,8 +10,8 @@ export const TOOL_NAMES = {
 } as const;
 export type Tool = keyof typeof TOOL_NAMES;
 export const tailHint = (precise: boolean) => precise
-  ? '精细尾骨：从尾尖到尾根，每个点都放在那一行尾巴的中间。拖动一节可单独微调。'
-  : '三点校准：尾尖放在末端，尾中放在弯处，尾根放在屁股与尾巴相接处。拖一点，整条尾巴跟着顺弧。';
+  ? '精细尾骨：沿尾巴中线摆好尾尖、上弯、尾中、下弯和尾根。拖一个点只修附近的弧度。'
+  : '简易尾骨：尾尖放末端，尾中调大弧度，尾根贴住臀部。';
 export const toolHints: Record<Tool, string> = {
   anchor: '先涂好遮罩，再拖动圆点校准肩、爪、耳顶和尾骨；遮罩决定哪些像素属于部件，锚点决定怎么弯、从哪甩。',
   magic: '点选背景颜色。可多次点选不同色块，用容差限制相近颜色。',
@@ -145,7 +145,7 @@ export function workshopMarkup() { return `
       <ul>
         <li><b>导入去底</b> 拖入、点击 ＋ 或 Cmd/Ctrl+V 粘贴。</li>
         <li><b>拆件校准</b> <b>先涂遮罩，再调锚点</b>：遮罩决定哪些像素属于前臂/尾巴，锚点决定怎么弯、从哪甩。让蓝色椭圆刚好框住整只眼睛，即可跟踪瞳孔与眨眼。按 [ / ] 调笔刷直径。</li>
-        <li><b>摆尾巴</b> 默认只摆尾尖（拍键落点）、尾中（弧度）和尾根（衔接处）。要单独修一小段，勾选「精细尾骨」，沿尾巴中间逐点微调。</li>
+        <li><b>摆尾巴</b> 默认用尾尖、尾中和尾根 3 点粗调大弧度。勾选「精细尾骨」会加上上弯、下弯，用 5 个点分段精修。</li>
         <li><b>放大试演</b> Space 拖动或 H 抓手，双指滑动平移，双指捏合或 Cmd/Ctrl+滚轮缩放，Cmd/Ctrl+0 复位。</li>
         <li><b>体检导出</b> Cmd/Ctrl+Z 撤销，Cmd/Ctrl+Shift+Z 或 Ctrl+Y 重做。</li>
       </ul>

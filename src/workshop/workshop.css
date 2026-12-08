@@ -166,7 +166,7 @@ input[type="range"] { width: 100%; min-width: 0; display: block; margin: 2px 0 0
 .tail-detail:has(input:disabled) { opacity: .6; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 .eyes { background: #295d92; } .arms { background: #b75e2e; } .tail { background: #377950; }
-.tip { min-height: 18px; line-height: 1.5; }
+.tip { flex: none; block-size: 36px; line-height: 18px; overflow: auto; }
 .guide { font-size: 11px; }
 .guide > div { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .guide > div button { min-height: 23px; padding: 1px 6px; }
