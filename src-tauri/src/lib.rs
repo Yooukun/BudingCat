@@ -3197,6 +3197,27 @@ static WIN_NATIVE_DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
 static WIN_FALLBACK_FINALIZED: AtomicBool = AtomicBool::new(false);
 
+#[cfg(any(target_os = "macos", windows, test))]
+fn finish_native_drag(dragging: &AtomicBool, native_active: &AtomicBool, notify: impl FnOnce()) {
+    dragging.store(false, Ordering::Release);
+    native_active.store(false, Ordering::Release);
+    notify();
+}
+
+#[cfg(test)]
+#[test]
+fn native_drag_notifies_only_after_clearing_both_flags() {
+    let dragging = AtomicBool::new(true);
+    let native_active = AtomicBool::new(true);
+    let mut notified = false;
+    finish_native_drag(&dragging, &native_active, || {
+        assert!(!dragging.load(Ordering::Acquire));
+        assert!(!native_active.load(Ordering::Acquire));
+        notified = true;
+    });
+    assert!(notified);
+}
+
 #[cfg(windows)]
 struct WinDragGuard {
     dragging: Arc<AtomicBool>,
@@ -3206,11 +3227,12 @@ struct WinDragGuard {
 #[cfg(windows)]
 impl Drop for WinDragGuard {
     fn drop(&mut self) {
-        if let Some(app) = self.app.take() {
-            let _ = app.emit("budingcat-native-drag", false);
-        }
-        self.dragging.store(false, Ordering::Release);
-        WIN_NATIVE_DRAG_ACTIVE.store(false, Ordering::Release);
+        let app = self.app.take();
+        finish_native_drag(&self.dragging, &WIN_NATIVE_DRAG_ACTIVE, || {
+            if let Some(app) = app {
+                let _ = app.emit("budingcat-native-drag", false);
+            }
+        });
     }
 }
 
@@ -3582,11 +3604,12 @@ struct MacosDragGuard {
 #[cfg(target_os = "macos")]
 impl Drop for MacosDragGuard {
     fn drop(&mut self) {
-        if let Some(app) = self.app.take() {
-            let _ = app.emit("budingcat-native-drag", false);
-        }
-        self.dragging.store(false, Ordering::Release);
-        MACOS_NATIVE_DRAG_ACTIVE.store(false, Ordering::Release);
+        let app = self.app.take();
+        finish_native_drag(&self.dragging, &MACOS_NATIVE_DRAG_ACTIVE, || {
+            if let Some(app) = app {
+                let _ = app.emit("budingcat-native-drag", false);
+            }
+        });
     }
 }
 
@@ -3630,7 +3653,6 @@ fn run_macos_native_drag(app: AppHandle, initial_cursor_pts: Option<(f64, f64)>)
         return true;
     }
     let drag_via_middle = !from_fallback && middle_down_now && !left_down_now;
-    bubble_headroom::collapse(&app);
     let (dragging_flag, paused_guard, peek_edge_state, peek_preview_state) = {
         let state = app.state::<AppState>();
         (
@@ -3646,6 +3668,12 @@ fn run_macos_native_drag(app: AppHandle, initial_cursor_pts: Option<(f64, f64)>)
         app: None,
     };
 
+    if from_fallback {
+        guard.app = Some(app.clone());
+        let _ = app.emit("budingcat-native-drag", true);
+    }
+    bubble_headroom::collapse(&app);
+
     let Some((start_cx, start_cy)) =
         initial_cursor_pts.or_else(input_hook::macos_hook::cursor_pos_points)
     else {
@@ -3658,10 +3686,6 @@ fn run_macos_native_drag(app: AppHandle, initial_cursor_pts: Option<(f64, f64)>)
         return false;
     }
 
-    if from_fallback {
-        guard.app = Some(app.clone());
-        let _ = app.emit("budingcat-native-drag", true);
-    }
 
     // Record whether this drag is pulling the pet OUT of an existing left/right peek edge,
     // and immediately clear `peek_edge` so we never immediately re-snap back onto that same edge.

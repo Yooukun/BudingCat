@@ -501,6 +501,9 @@ let appliedBubbleHeadroomLog = 0;
 let appliedBubbleLeftLog = 0;
 let appliedBubbleRightLog = 0;
 let bubbleHeadroomEpoch = 0;
+let dragInFlight = false;
+let nativeDragActive = false;
+let bubbleHeadroomRetried = false;
 let lastBubbleReqTop = 0;
 let lastBubbleReqHoriz = 0;
 let bubbleHeadroomInFlight = false;
@@ -513,18 +516,41 @@ function clearTransientStageLocks(): void {
   document.documentElement.style.removeProperty('--bubble-stage-w');
 }
 
+function forgetBubbleHeadroomRequest(): void {
+  lastBubbleReqTop = -1;
+  lastBubbleReqHoriz = -1;
+  bubbleHeadroomQueuedReq = null;
+}
+
+function refreshBubbleHeadroomAfterDrag(): void {
+  forgetBubbleHeadroomRequest();
+  bubbleHeadroomRetried = false;
+  if (!dragInFlight && !nativeDragActive) scheduleAgentBubbleLayout();
+}
+
+function retryBubbleHeadroomRequest(): void {
+  forgetBubbleHeadroomRequest();
+  clearTransientStageLocks();
+  if (appliedBubbleLeftLog <= 0 && appliedBubbleRightLog <= 0) {
+    document.documentElement.style.removeProperty('--bubble-pad-left');
+    document.documentElement.style.removeProperty('--bubble-pad-right');
+  }
+  // Retry a transient failure without spinning every frame on persistent IPC errors.
+  if (!dragInFlight && !nativeDragActive && !bubbleHeadroomRetried) {
+    bubbleHeadroomRetried = true;
+    scheduleAgentBubbleLayout();
+  }
+}
+
 function resetBubbleHeadroomCss(nextEpoch?: number): void {
   if (typeof nextEpoch === 'number' && Number.isFinite(nextEpoch) && nextEpoch > bubbleHeadroomEpoch) {
     bubbleHeadroomEpoch = nextEpoch;
-  } else {
-    bubbleHeadroomEpoch += 1;
   }
   appliedBubbleHeadroomLog = 0;
   appliedBubbleLeftLog = 0;
   appliedBubbleRightLog = 0;
-  lastBubbleReqTop = 0;
-  lastBubbleReqHoriz = 0;
-  bubbleHeadroomQueuedReq = null;
+  forgetBubbleHeadroomRequest();
+  bubbleHeadroomRetried = false;
   if (bubbleHeadroomShrinkTimer !== null) {
     window.clearTimeout(bubbleHeadroomShrinkTimer);
     bubbleHeadroomShrinkTimer = null;
@@ -636,7 +662,7 @@ function applyAgentBubbleStackPosition(): {
 }
 
 function flushBubbleHeadroomRequest(req: BubbleHeadroomRequest): void {
-  if (!isTauriRuntime) return;
+  if (!isTauriRuntime || dragInFlight || nativeDragActive) return;
   const targetTop = Math.max(0, Math.round(req.top));
   const targetHoriz = Math.max(0, Math.round(req.horiz));
   const curTop = Math.round(appliedBubbleHeadroomLog);
@@ -700,17 +726,17 @@ function flushBubbleHeadroomRequest(req: BubbleHeadroomRequest): void {
   })
     .then((raw) => {
       if (reqEpoch !== bubbleHeadroomEpoch) {
-        clearTransientStageLocks();
+        retryBubbleHeadroomRequest();
         return;
       }
       if (typeof raw !== 'number' && raw?.stale) {
         if (typeof raw.epoch === 'number' && raw.epoch > bubbleHeadroomEpoch) {
           bubbleHeadroomEpoch = raw.epoch;
         }
-        clearTransientStageLocks();
-        scheduleAgentBubbleLayout();
+        retryBubbleHeadroomRequest();
         return;
       }
+      bubbleHeadroomRetried = false;
       const parsed: BubbleHeadroomInsets =
         typeof raw === 'number'
           ? { top: Number.isFinite(raw) && raw > 0 ? raw : 0, left: 0, right: 0 }
@@ -748,13 +774,7 @@ function flushBubbleHeadroomRequest(req: BubbleHeadroomRequest): void {
         scheduleAgentBubbleLayout();
       }
     })
-    .catch(() => {
-      clearTransientStageLocks();
-      if (appliedBubbleLeftLog <= 0 && appliedBubbleRightLog <= 0) {
-        document.documentElement.style.removeProperty('--bubble-pad-left');
-        document.documentElement.style.removeProperty('--bubble-pad-right');
-      }
-    })
+    .catch(retryBubbleHeadroomRequest)
     .finally(() => {
       bubbleHeadroomInFlight = false;
       const queued = bubbleHeadroomQueuedReq;
@@ -772,6 +792,7 @@ function flushBubbleHeadroomRequest(req: BubbleHeadroomRequest): void {
 
 function syncAgentBubbleLayout(): void {
   const { neededHeadroomLog, neededHorizLog } = applyAgentBubbleStackPosition();
+  if (dragInFlight || nativeDragActive) return;
   const currentTop = Math.round(appliedBubbleHeadroomLog);
   const currentHoriz = Math.round(appliedBubbleLeftLog + appliedBubbleRightLog);
   // One axis may have reached the OS cap while the other still needs to
@@ -2197,8 +2218,6 @@ async function bootstrap(): Promise<void> {
 
   let lastDragGlobalX: number | null = null;
   let lastDragGlobalY: number | null = null;
-  let dragInFlight = false;
-  let nativeDragActive = false;
   let cancelPendingTapVsDrag: (() => void) | null = null;
   let completePendingTapOnGlobalMouseUp: (() => void) | null = null;
   let lastCatTapAt = 0;
@@ -2528,6 +2547,7 @@ async function bootstrap(): Promise<void> {
   await listen<boolean>('budingcat-native-drag', (ev) => {
     const active = Boolean(ev.payload);
     nativeDragActive = active;
+    if (!active) refreshBubbleHeadroomAfterDrag();
     if (active) {
       setHoverFadeState(false, true);
       // macOS unfocused first-click fallback claimed this drag directly in Rust:
@@ -2550,7 +2570,6 @@ async function bootstrap(): Promise<void> {
       engine?.setDragging(false);
       engine?.onMouseUp('left');
       syncPetInteractionToLive({ kind: 'drag', active: false });
-      scheduleAgentBubbleLayout();
     }
   });
 
@@ -2773,29 +2792,30 @@ async function bootstrap(): Promise<void> {
         if (wasPeeking) {
           void invoke('set_peek_edge', { edge: 'none' }).catch(() => {});
         }
-        void invoke('set_dragging', { dragging: true });
+        await invoke('set_dragging', { dragging: true }).catch(() => {});
         await getCurrentWindow().startDragging();
       }
     } finally {
+      if (usedFallbackDrag) {
+        await invoke('set_dragging', { dragging: false }).catch(() => {});
+      }
       dragInFlight = false;
+      refreshBubbleHeadroomAfterDrag();
       lastDragGlobalX = null;
       lastDragGlobalY = null;
       canvas.classList.remove('pet-dragging');
       engine?.setDragging(false);
       engine?.onMouseUp('left');
       syncPetInteractionToLive({ kind: 'drag', active: false });
-      if (usedFallbackDrag) {
-        void invoke('set_dragging', { dragging: false });
-      }
       void invoke<string>('sync_peek_edge_after_drag')
         .then((raw) => {
           const edge: PeekEdge = raw === 'left' || raw === 'right' ? raw : 'none';
           setAllPeekEdge(edge);
-          scheduleAgentBubbleLayout();
+          refreshBubbleHeadroomAfterDrag();
           return invoke('save_window_pos');
         })
         .catch(() => {
-          scheduleAgentBubbleLayout();
+          refreshBubbleHeadroomAfterDrag();
           void invoke('save_window_pos').catch(() => {});
         });
     }

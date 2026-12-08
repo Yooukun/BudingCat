@@ -146,12 +146,22 @@ export function setBubbleStyle(element: HTMLElement, name: string, value: string
 
 export function fitBudingAgentBubbles(element: HTMLElement, anchor: AgentBubbleAnchorResult, windowHeight: number): number {
   const gap = Number.parseFloat(getComputedStyle(element).rowGap) || 0;
-  const heights = Array.from(element.children, child => (child as HTMLElement).offsetHeight).filter(Boolean);
-  const height = heights.reduce((sum, row) => sum + row, 0) + Math.max(heights.length - 1, 0) * gap;
   const available = Math.max(0, Math.floor(windowHeight - anchor.desiredBottomPx - 6));
-  setBubbleStyle(element, '--agent-bubble-max-height', `${available}px`);
+  let totalHeight = 0;
+  let completeHeight = 0;
+  for (const child of element.children) {
+    const height = (child as HTMLElement).offsetHeight;
+    if (!height) continue;
+    totalHeight += height + (totalHeight ? gap : 0);
+    const fits = totalHeight <= available;
+    if (fits) completeHeight = totalHeight;
+    // Keep hidden rows measurable for the next headroom request. Visibility
+    // also prevents a sliver of an unplaced row during enter/exit animation.
+    child.toggleAttribute('data-bubble-clipped', !fits);
+  }
+  setBubbleStyle(element, '--agent-bubble-max-height', `${completeHeight}px`);
   setBubbleStyle(element, '--agent-bubble-bottom', `${anchor.desiredBottomPx}px`);
-  return height;
+  return totalHeight;
 }
 
 export interface AgentCompanionOptions {

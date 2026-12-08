@@ -38,11 +38,13 @@
   background: transparent;
 }
 .buding-bubbles {
-  justify-content: flex-end;
+  justify-content: flex-start;
   max-height: var(--agent-bubble-max-height, 0px);
   overflow: clip;
+  overflow-clip-margin: 4px;
   gap: 3px;
 }
+.buding-bubbles .agent-bubble[data-bubble-clipped] { visibility: hidden; }
 .agent-bubble-text {
   min-width: 0;
   overflow: hidden;
